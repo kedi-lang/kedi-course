@@ -1,0 +1,112 @@
+id: L10.2
+title: Who remembers what?
+intro: |
+  The program runs in agent mode with `> history: enabled`, so its own calls share one
+  conversation. It tells the model it runs a cat shelter. Then it opens a session with
+  `helper`, says one thing there and closes it. Last, the program asks a question that needs
+  both.
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  > history: enabled
+  [reply] << I run the cat shelter.
+  > profile: helper:
+    > agent: pydantic
+    > model: openai/gpt-6-luna
+  > session [chat]: helper:
+    >> My name is Ada.
+  > loop [event]: `chat`:
+    > if: `event.kind == "turn_complete"`:
+      > close: chat
+  > close [result]: chat
+  [name] << What is my name, and what do I run?
+  = <name>
+answers:
+  - {text: "Welcome."}
+  - {text: "Nice to meet you, Ada."}
+  - {text: "You run the cat shelter."}
+predict:
+  kind: choice
+  question: The last request asks for both facts. Which earlier inputs does it carry?
+  choices:
+    - text: "Both: `I run the cat shelter.` and `My name is Ada.`"
+      when: "any('cat shelter' in m['text'] for m in messages(2)) and any('Ada' in m['text'] for m in messages(2))"
+      why: The session's turn stays in the session's own conversation.
+    - text: "Only `I run the cat shelter.`"
+      when: "any('cat shelter' in m['text'] for m in messages(2)) and not any('Ada' in m['text'] for m in messages(2))"
+    - text: "Only `My name is Ada.`"
+      when: "not any('cat shelter' in m['text'] for m in messages(2)) and any('Ada' in m['text'] for m in messages(2))"
+    - text: Neither. The question goes alone.
+      when: "not any('cat shelter' in m['text'] for m in messages(2)) and not any('Ada' in m['text'] for m in messages(2))"
+      why: "`> history: enabled` makes the program's calls share one conversation."
+  explain: |
+    Only the program's own turn. With `> history: enabled` the program's calls share one
+    conversation, so the question carries `I run the cat shelter.` and the reply to it. The
+    session ran in a conversation of its own: its turn never enters the program's, and the
+    program's turn never entered the session's (the session's one request reads
+    `My name is Ada.` alone). Each call sees the conversation it belongs to, and nothing else.
+assert:
+  - "requests == 3"
+  - "[m['text'] for m in messages(1)] == ['My name is Ada.']"
+  - "[m['text'] for m in messages(2)] == ['I run the cat shelter.', 'Welcome.', 'What is my name, and what do I run?']"
+  - "value == \"'You run the cat shelter.'\""
+variants:
+  - id: no-history
+    label: "Remove `> history: enabled`"
+    edits:
+      - find: "> history: enabled\n"
+        replace: ""
+    answers:
+      - {text: "Welcome."}
+      - {text: "Nice to meet you, Ada."}
+      - {text: "I do not know yet."}
+    explain: |
+      Now the question goes alone. History is off by default, so each program call starts
+      fresh; `> history: enabled` was what carried the first turn along. The session's turn is
+      still in neither.
+    assert:
+      - "[m['text'] for m in messages(2)] == ['What is my name, and what do I run?']"
+  - id: profile-history
+    label: "Add `> history: enabled` to `helper`"
+    edits:
+      - find: "  > model: openai/gpt-6-luna\n> session"
+        replace: "  > model: openai/gpt-6-luna\n  > history: enabled\n> session"
+    explain: |
+      Nothing changes. The session already keeps a conversation of its own, and turning history
+      on in its profile does not join that conversation to the program's. Each side still sees
+      only its own turns.
+    assert:
+      - "[m['text'] for m in messages(1)] == ['My name is Ada.']"
+      - "not any('Ada' in m['text'] for m in messages(2))"
+  - id: pass-result
+    label: "Put the session's reply into the question"
+    edits:
+      - find: "[name] << What is my name, and what do I run?"
+        replace: "[name] << The helper said: <`result.text`> What is my name, and what do I run?"
+    answers:
+      - {text: "Welcome."}
+      - {text: "Nice to meet you, Ada."}
+      - {text: "You are Ada, and you run the cat shelter."}
+    explain: |
+      The only way across is to write it in. `result.text` is the session's last reply, so the
+      question now reads `The helper said: Nice to meet you, Ada.` inside the program's own
+      conversation, and the model can answer both parts.
+    assert:
+      - "user(2) == 'The helper said: Nice to meet you, Ada. What is my name, and what do I run?'"
+      - "any('cat shelter' in m['text'] for m in messages(2))"
+  - id: reference
+    label: "Attach the program's `reply` to the session's input"
+    edits:
+      - find: "  >> My name is Ada."
+        replace: "  >> My name is Ada. Here is what you said before: <<reply>>."
+    explain: |
+      The other direction works the same way. A reference in session input attaches the value to
+      the turn, as it does in a prompt: the session's request now starts with
+      `<document id="reply" ...>` holding `Welcome.`, and the sentence only names it. An image
+      would go the same way, as multimodal input. The program's question is unchanged.
+    assert:
+      - "user(1).startswith('<attachments>')"
+      - "'<document id=\"reply\"' in user(1)"
+      - "user(1).endswith('Here is what you said before: reply.')"
+      - "not any('Ada' in m['text'] for m in messages(2))"
+takeaway: A session and the program keep separate conversations. Nothing passes between them unless you write it into an input.

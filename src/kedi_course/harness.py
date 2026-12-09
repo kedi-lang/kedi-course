@@ -5,12 +5,13 @@ scripted ``FunctionModel``, so the program's own ``> adapter:`` / ``> agent:`` l
 mode. Nothing leaves the machine and no key is read.
 
 What is recorded is Kedi's: the instruction parts it renders, the messages as the model receives
-them (attachments included), the tools it offers and the output schema it asks for, then the
-program's value or its exact error. Requests are counted at the model, not where Kedi renders
-them: a retry or a fallback sends again without rendering again.
+them (attachments included), the tools it offers and the output schema it asks for, the warnings
+Kedi's editor shows for the program, then the program's value or its exact error. Requests are
+counted at the model, not where Kedi renders them: a retry or a fallback sends again without
+rendering again.
 
-The scripted answers come from the lab: one per model request, in order. A request past the
-script gets a schema-valid synthetic answer, and the result says so.
+The scripted answers come from the lab. A request past the script gets a schema-valid synthetic
+answer, and the result says so.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ import contextlib
 import io
 import json
 import re
+import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,7 +44,16 @@ from kedi.agent_adapter.model_resolution import pydantic_model_resolution
 
 # Kedi does not export a request observer yet; the one private import lives here.
 from kedi.agent_adapter.request.context import observe_requests
+from kedi.engine import SequentialEngine
 from kedi.lang import compile_program, parse_program
+from kedi.lsp.features.diagnostics import compute_diagnostics
+
+TIMEOUT_SECONDS = 30
+FRAMEWORK_NOTICE = "(the framework's own retry notice; its wording is not Kedi's)"
+
+
+class ProgramDidNotFinish(RuntimeError):
+    """A program still running after ``TIMEOUT_SECONDS``: it waits for something that never comes."""
 
 
 @dataclass
@@ -83,12 +95,20 @@ def _sample(schema: dict[str, Any], defs: dict[str, Any] | None = None) -> Any:
     return {"integer": 3, "number": 1.5, "boolean": True, "null": None}.get(kind, "text")
 
 
-def _answer(spec: Any, info: AgentInfo, recording: _Recording) -> ModelResponse:
+_CONTROL = {"text", "tool", "args", "fail", "after"}
+
+
+def _is_control(spec: Any) -> bool:
+    return isinstance(spec, dict) and bool(spec) and set(spec) <= _CONTROL and bool(set(spec) & {"text", "tool", "fail"})
+
+
+def _answer(spec: Any, info: AgentInfo, recording: _Recording, model: str) -> ModelResponse:
     """The model's response for one scripted answer.
 
     ``{text: ...}`` answers in text; ``{tool: name, args: {...}}`` calls one of the program's
-    tools; ``{fail: 503}`` fails the request with that HTTP status; anything else is the
-    structured answer (a typed value, or a mapping of template fields)."""
+    tools, and with ``text`` as well says something first; ``{fail: 503}`` fails the request
+    with that HTTP status; anything else is the structured answer (a typed value, or a mapping
+    of template fields)."""
 
     if spec is None:
         recording.synthetic = True
@@ -96,12 +116,15 @@ def _answer(spec: Any, info: AgentInfo, recording: _Recording) -> ModelResponse:
             tool = info.output_tools[0]
             return ModelResponse(parts=[ToolCallPart(tool.name, _sample(tool.parameters_json_schema))])
         return ModelResponse(parts=[TextPart("A synthetic answer.")])
-    if isinstance(spec, dict) and set(spec) == {"fail"}:
-        raise ModelHTTPError(int(spec["fail"]), "scripted-model", body="scripted failure")
-    if isinstance(spec, dict) and set(spec) == {"text"}:
-        return ModelResponse(parts=[TextPart(str(spec["text"]))])
-    if isinstance(spec, dict) and set(spec) <= {"tool", "args"} and "tool" in spec:
-        return ModelResponse(parts=[ToolCallPart(spec["tool"], spec.get("args") or {})])
+    if _is_control(spec):
+        if "fail" in spec:
+            raise ModelHTTPError(int(spec["fail"]), _display_model(model), body="scripted failure")
+        parts: list[Any] = []
+        if "text" in spec:
+            parts.append(TextPart(str(spec["text"])))
+        if "tool" in spec:
+            parts.append(ToolCallPart(spec["tool"], spec.get("args") or {}))
+        return ModelResponse(parts=parts)
     if not info.output_tools:
         return ModelResponse(parts=[TextPart(spec if isinstance(spec, str) else json.dumps(spec))])
     tool = info.output_tools[0]
@@ -131,25 +154,36 @@ def _content_text(content: Any) -> str:
     return "".join(pieces)
 
 
+_FENCE = re.compile(r"<pyai:(\w+)>\s*(.*?)\s*</pyai:\1>", re.S)
+
+
 def _messages(messages: list[Any], output_tools: set[str]) -> list[dict[str, Any]]:
-    """The conversation as the model receives it, in Kedi's terms: the framework's own output
-    tool shows as the answer it carried, not as a tool."""
+    """The conversation as the model receives it, in Kedi's terms.
+
+    The framework's own output tool shows as the answer it carried, not as a tool. Where the
+    framework wraps a retry in its own words, the panel shows Kedi's text inside the wrapper, or
+    a neutral notice when none of the words are Kedi's."""
 
     out: list[dict[str, Any]] = []
     for message in messages:
         if isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
-                    out.append({"role": "user", "text": _content_text(part.content)})
+                    text = _content_text(part.content)
+                    fenced = _FENCE.search(text)
+                    if fenced:
+                        out.append({"role": "correction", "text": fenced.group(2), "wrapped": True})
+                    else:
+                        out.append({"role": "user", "text": text})
                 elif isinstance(part, ToolReturnPart) and part.tool_name in output_tools:
-                    # Kedi's correction after an answer that did not validate; the framework
-                    # carries it as the output tool's return, which is its framing, not Kedi's.
-                    if "did not validate" in str(part.content):
+                    if "did not validate" in str(part.content):  # Kedi's own correction.
                         out.append({"role": "correction", "text": str(part.content)})
+                    else:
+                        out.append({"role": "correction", "text": FRAMEWORK_NOTICE})
                 elif isinstance(part, ToolReturnPart):
                     out.append({"role": "tool", "name": part.tool_name, "text": str(part.content)})
                 elif isinstance(part, RetryPromptPart):
-                    text = part.content if isinstance(part.content, str) else json.dumps(part.content, default=str)
+                    text = part.content if isinstance(part.content, str) else FRAMEWORK_NOTICE
                     out.append({"role": "correction", "text": text})
         elif isinstance(message, ModelResponse):
             for part in message.parts:
@@ -164,7 +198,8 @@ def _messages(messages: list[Any], output_tools: set[str]) -> list[dict[str, Any
     return out
 
 
-_LINE = re.compile(r'line (\d+)')
+_SOURCE_LINE = re.compile(r'File "<source>", line (\d+)')
+_ANY_LINE = re.compile(r"(?<!Python )line (\d+)")
 
 
 def _error(exc: BaseException) -> dict[str, Any]:
@@ -173,22 +208,37 @@ def _error(exc: BaseException) -> dict[str, Any]:
     text = str(exc)
     kind = type(exc).__name__
     message = text
-    if "Kedi error:" in text:
-        tail = text.split("Kedi error:", 1)[1].strip().splitlines()
-        kind, message = tail[0].strip(), "\n".join(line.strip() for line in tail[1:]).strip()
     diagnostics = getattr(exc, "diagnostics", None)
     if diagnostics:  # A parse error: Kedi's own diagnostic, with its code and line.
         first = diagnostics[0]
         return {"type": kind, "message": first.message, "line": first.span.start_line, "code": first.code}
-    lines = [int(found) for found in _LINE.findall(text)]
-    return {"type": kind, "message": message, "line": lines[-1] if lines else None}
+    for header in ("Inline Python error:", "Kedi error:"):
+        if header in text:
+            tail = text.split(header, 1)[1].strip().splitlines()
+            kind, message = tail[0].strip(), "\n".join(line.strip() for line in tail[1:]).strip()
+            break
+    lines = _SOURCE_LINE.findall(text) or _ANY_LINE.findall(text)
+    return {"type": kind, "message": message, "line": int(lines[-1]) if lines else None}
+
+
+def _warnings(source: str) -> list[dict[str, Any]]:
+    """What Kedi's editor flags in the program, short of an error that stops it."""
+
+    found = []
+    for diagnostic in compute_diagnostics(source, None):
+        if int(diagnostic.severity or 1) == 1:
+            continue  # Errors stop the run; the outcome shows them.
+        found.append(
+            {"code": str(diagnostic.code or ""), "line": diagnostic.range.start.line + 1, "message": diagnostic.message}
+        )
+    return found
 
 
 def _fits(spec: Any, info: AgentInfo) -> bool:
     """Whether a scripted answer suits a request: a mapping of fields suits a request whose
     answer has those fields; anything else suits any request."""
 
-    if not isinstance(spec, dict) or not spec or set(spec) & {"text", "tool", "fail"}:
+    if not isinstance(spec, dict) or not spec or _is_control(spec):
         return True
     if not info.output_tools:
         return False
@@ -201,13 +251,21 @@ def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None
 
     Programs run statement by statement, so requests arrive in reading order and every build
     is the same. ``parallel`` runs them as ``kedi FILE`` does, with independent statements at
-    once: each request then takes the first unused answer that suits it, and the facts record
-    how many requests were in flight together."""
+    once: requests are then shown in a fixed order, and the facts record how many were in
+    flight together. Each request takes the first unused answer that suits it."""
 
-    import time
+    result: dict[str, Any] = {}
+    original_stdout = sys.stdout
+    worker = threading.Thread(target=lambda: result.update(_run(source, answers, cwd, parallel)), daemon=True)
+    worker.start()
+    worker.join(TIMEOUT_SECONDS)
+    if worker.is_alive():
+        sys.stdout = original_stdout  # The stuck run still holds the redirect.
+        raise ProgramDidNotFinish(f"the program was still running after {TIMEOUT_SECONDS} s")
+    return result
 
-    from kedi.engine import SequentialEngine
 
+def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool) -> dict[str, Any]:
     recording = _Recording()
     unused = list(answers or [])
 
@@ -231,16 +289,20 @@ def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None
             try:
                 if parallel:
                     time.sleep(0.05)  # Long enough for requests sent together to overlap.
-                return _answer(spec, info, recording)
+                return _answer(spec, info, recording, name)
             finally:
                 done()
 
         async def stream(messages: list[Any], info: AgentInfo) -> Any:
             # A streamed request gets the same scripted answer, in pieces: text word by word,
-            # a structured answer as fragments of its JSON.
+            # a structured answer as fragments of its JSON. {fail: 503, after: "Once "} sends
+            # that text first, then fails.
             spec = take(messages, info)
             try:
-                response = _answer(spec, info, recording)
+                if _is_control(spec) and "fail" in spec and "after" in spec:
+                    yield str(spec["after"])
+                    raise ModelHTTPError(int(spec["fail"]), _display_model(name), body="scripted failure")
+                response = _answer(spec, info, recording, name)
                 for index, part in enumerate(response.parts):
                     if isinstance(part, TextPart):
                         for word in re.findall(r"\S+\s*", part.content) or [part.content]:
@@ -271,7 +333,7 @@ def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None
                 )
                 with observe_requests(rendered):
                     value = runtime.run_main()
-            outcome = {"kind": "value", "value": _show(value)}
+            outcome = {"kind": "value", "value": None if value is None else repr(value)}
         except BaseException as exc:  # noqa: BLE001 - the error is the lab's reveal.
             outcome = {"kind": "error", **_error(exc)}
         finally:
@@ -279,27 +341,47 @@ def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None
                 with contextlib.suppress(Exception):
                     asyncio.run(runtime.aclose())
     facts = _facts(recording, outcome, stdout.getvalue())
+    facts["warnings"] = _warnings(source)
     if parallel:
         # Requests sent together arrive in any order: show them in a fixed one.
-        facts["requests"].sort(key=lambda request: json.dumps(request, sort_keys=True))
+        facts["requests"].sort(key=lambda request: _ID.sub("id", json.dumps(request, sort_keys=True)))
         facts["max_in_flight"] = recording.max_in_flight
-    return facts
+    return _stable_ids(facts)
 
 
-def _show(value: Any) -> str | None:
-    return None if value is None else repr(value)
+def _render_for(renders: list[Any], messages: list[dict[str, Any]]) -> Any:
+    """The render a request was sent for: the latest one whose user text it carries. Concurrent
+    statements render before either sends, and a parent's next turn follows a child's render,
+    so the most recent render is not always the right one."""
+
+    users = [message["text"] for message in messages if message["role"] == "user"]
+    for render in reversed(renders):
+        if render.user and any(render.user in text for text in users):
+            return render
+    return renders[-1] if renders else None
+
+
+def _answer_schema(info: AgentInfo, schema: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The answer's schema as the model receives it, when Kedi adds fields to the one it
+    rendered (``kedi_tool_calls`` in direct mode, a tool capture's arguments)."""
+
+    if not info.output_tools:
+        return None
+    delivered = info.output_tools[0].parameters_json_schema
+    added = set(delivered.get("properties", {})) - set((schema or {}).get("properties", {})) - {"response"}
+    return delivered if added else None
 
 
 def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[str, Any]:
     requests: list[dict[str, Any]] = []
-    render: Any = None
-    renders = 0
+    renders: list[Any] = []
     for kind, item in recording.events:
         if kind == "render":
-            render, renders = item, renders + 1
+            renders.append(item)
             continue
-        name, messages, info = item
-        output_tools = {tool.name for tool in info.output_tools}
+        name, raw_messages, info = item
+        messages = _messages(raw_messages, {tool.name for tool in info.output_tools})
+        render = _render_for(renders, messages)
         schema = render.output_json_schema if render is not None else None
         requests.append(
             {
@@ -309,18 +391,32 @@ def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[
                     {"part": part.identity, "text": str(part.content)}
                     for part in (render.instruction_parts if render is not None else [])
                 ],
-                "messages": _messages(messages, output_tools),
+                "messages": messages,
                 "tools": [
-                    {"name": tool.name, "description": tool.description or ""}
+                    {"name": tool.name, "description": tool.description or "", "parameters": tool.parameters_json_schema}
                     for tool in info.function_tools
                 ],
                 "schema": schema,
+                "answer_schema": _answer_schema(info, schema),
             }
         )
     return {
         "outcome": outcome,
         "requests": requests,
-        "renders": renders,
+        "renders": len(renders),
         "stdout": stdout,
         "synthetic": recording.synthetic,
     }
+
+
+_ID = re.compile(r"\b(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
+
+
+def _stable_ids(facts: dict[str, Any]) -> dict[str, Any]:
+    """Random ids (subagent runs, task handles) as ``id-1``, ``id-2``, in order of appearance, so
+    every build of a lab is the same."""
+
+    text = json.dumps(facts, sort_keys=True)
+    names: dict[str, str] = {}
+    text = _ID.sub(lambda found: names.setdefault(found.group(0), f"id-{len(names) + 1}"), text)
+    return json.loads(text)

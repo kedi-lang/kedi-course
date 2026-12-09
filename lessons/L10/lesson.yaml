@@ -1,0 +1,31 @@
+id: L10
+number: 10
+title: Sessions
+summary: A session is an exchange that stays open until the program closes it. See what each turn carries, and why the session's conversation and the program's never mix.
+intro: |
+  Every call so far sent one prompt and got one answer. A session stays open: it takes input as
+  it goes and says things back, until the program closes it. Four statements run it:
+
+  - `> session [chat]: profile:` opens it with a first input;
+  - `> send: chat:` gives it more input, one turn each;
+  - `` > loop [event]: `chat`: `` reads what happens, one event at a time (`text`, then
+    `turn_complete`, for each turn);
+  - `> close [result]: chat` ends it and binds the result, with the whole transcript.
+
+  The labs ask what the model reads on each turn, and what the program's own calls can see of
+  the session.
+labs: [L10.1, L10.2]
+reverse:
+  lab: L10.2
+  target: no-history
+  question: This program sent the requests on the right. Which one change to the base program did that?
+  explain: "The last request carries only its own question, so the program's calls no longer share a conversation. That is the base without `> history: enabled`; the session's turn was never in it either way."
+outro: |
+  A text session runs each turn as an ordinary call with its profile, in a conversation that
+  belongs to the session: every turn carries the ones before it, whatever `> history:` says, and
+  the program's own calls never see them. Nothing crosses between the two unless you write it
+  into an input: `<x>` writes a value's text, and `<<x>>` attaches the value.
+
+  That is the end of the course. Every lab showed the same thing from a different side: Kedi
+  decides what reaches the model, and you can read it. To see what your own programs send, run
+  them with `kedi-course run FILE`.

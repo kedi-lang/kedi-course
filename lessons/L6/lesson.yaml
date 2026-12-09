@@ -1,0 +1,30 @@
+id: L6
+number: 6
+title: Tools and approvals
+summary: A tool's result reaches the model only in agent mode. See where it goes in direct mode, and what Kedi does when nobody approves a call.
+intro: |
+  `> use:` offers a procedure to the model as a tool. What happens next depends on the mode.
+  In direct mode the model gets one request, so it can only ask for calls inside its answer.
+  An agent calls the tool, reads the result, and answers after that.
+
+  Before any call runs, Kedi decides whether it may run at all. Every tool has a risk
+  (`read_only`, `mutating` or `sensitive`), and a call that is not read-only needs an approval.
+  In these labs each tool's body prints a line when it runs, so the *Printed* box tells you
+  whether it ran.
+labs: [L6.1, L6.2, L6.3, L6.4]
+reverse:
+  lab: L6.3
+  target: direct
+  question: This program sent the request on the right and then stopped. Which one change to the base program did that?
+  explain: |
+    The call was denied for want of a policy, so no `> approval:` line was added and the tool is
+    still `mutating`. The denial failed the statement instead of going back to the model. That is
+    direct mode: Kedi checks the call after the model's only answer, so no later request exists
+    to report the denial in.
+outro: |
+  In direct mode a tool runs after the model's last word: its result can go into the program
+  with `[x @tool]`, never back to the model. An agent reads each result, and it can correct its
+  arguments after a failure that better arguments can fix. Every call passes approval first: a
+  tool is `mutating` unless it declares otherwise, and without a policy a mutating call is
+  denied. Next: subagents, where a model hands work to another agent with its own instructions
+  and tools.

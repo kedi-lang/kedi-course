@@ -1,0 +1,95 @@
+id: L2.1
+title: What text does a value have?
+intro: |
+  `<x>` and a single-backtick `` `x` `` both read the variable `x`. This program prints each
+  value both ways, then sends one prompt that uses `<items>`.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [flag: bool] = `True`
+  > show: <flag>
+  > show: `flag`
+  [items: list[str]] = `['a', 'b']`
+  > show: <items>
+  > show: `items`
+  [n: float] = `1.10`
+  > show: <n>
+  >> Count <items> as [count: int].
+answers:
+  - 2
+predict:
+  kind: choice
+  question: What do the five `> show:` lines print, in order?
+  choices:
+    - text: '`True`, `True`, `[''a'', ''b'']`, `[''a'', ''b'']`, `1.10`'
+      when: >-
+        stdout.splitlines() == ['True', 'True', "['a', 'b']", "['a', 'b']", '1.10']
+      why: That would be Python's form everywhere, and a float does not remember how you typed it.
+    - text: '`true`, `True`, `["a","b"]`, `[''a'', ''b'']`, `1.1`'
+      when: >-
+        stdout.splitlines() == ['true', 'True', '["a","b"]', "['a', 'b']", '1.1']
+    - text: '`true`, `true`, `["a","b"]`, `["a","b"]`, `1.10`'
+      when: >-
+        stdout.splitlines() == ['true', 'true', '["a","b"]', '["a","b"]', '1.10']
+      why: Backticks keep the Python value, and `> show:` prints a Python value the way Python does.
+  explain: |
+    `<...>` writes a value's *text form*: one canonical spelling taken from the data alone, so
+    `true` for a bool and compact JSON for a list. Kedi never runs the value's own `repr` for
+    this, because a `repr` can be opaque or leak data. Backticks keep the Python value, and
+    `> show:` prints it the way Python does: `True`, `['a', 'b']`. The float `1.10` is the
+    number 1.1 either way. The prompt gets the same text form that `> show:` printed:
+    `Count ["a","b"] as [count].`
+assert:
+  - "requests == 1"
+  - "ok"
+  - >-
+    stdout.splitlines() == ['true', 'True', '["a","b"]', "['a', 'b']", '1.1']
+  - >-
+    'Count ["a","b"] as [count].' in user(0)
+variants:
+  - id: backtick-n
+    label: Show `n` with backticks
+    edits:
+      - find: "> show: <n>"
+        replace: "> show: `n`"
+    explain: |
+      Still `1.1`. The float holds the number, not the characters you typed, so its text form
+      and Python's form agree.
+    assert: ["stdout.splitlines()[-1] == '1.1'"]
+  - id: text-n
+    label: "Bind `n` as text: `[n] = 1.10`"
+    edits:
+      - find: "[n: float] = `1.10`"
+        replace: "[n] = 1.10"
+    explain: |
+      Without backticks the right-hand side is text, and text renders as itself: `1.10`. A
+      `Decimal("1.10")` would also print `1.10`, because a `Decimal` keeps its digits.
+    assert: ["stdout.splitlines()[-1] == '1.10'"]
+  - id: set
+    label: Make `items` a set
+    edits:
+      - find: "[items: list[str]] = `['a', 'b']`"
+        replace: "[items: set[str]] = `{'a', 'b'}`"
+    explain: |
+      The run stops at `> show: <items>`, so the prompt is never sent. A set has no stable
+      order, so it has no single text form, and Kedi refuses to guess one: sort it first with
+      ``<`sorted(items)`>``.
+    assert:
+      - "requests == 0"
+      - "'whose order is not stable' in error"
+      - "stdout.splitlines() == ['true', 'True']"
+  - id: reference
+    label: Pass `items` to the prompt by reference
+    edits:
+      - find: "Count <items> as"
+        replace: "Count <<items>> as"
+    explain: |
+      Now the sentence says `Count items as [count].` and the list travels as an attached
+      `application/json` document. Its content is the same text form, `["a","b"]`. The next
+      lab looks at references closely.
+    assert:
+      - >-
+        'Count items as [count].' in user(0)
+      - >-
+        '<document id="items" type="application/json">\n["a","b"]\n</document>' in user(0)
+takeaway: '`<x>` always writes text, in one fixed form per type, and a prompt gets the same text that `> show:` prints. Backticks keep the Python value.'

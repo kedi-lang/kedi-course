@@ -1,0 +1,85 @@
+id: L9.2
+title: "Fields as they finish: `Stream[Report]`"
+intro: |
+  `Stream[Report]` streams a typed answer: each chunk is a snapshot of the `Report` fields that
+  have finished so far. The loop records `snap.ready_fields()` for each snapshot, the names of
+  the fields that snapshot holds. `> retries: 1` lets Kedi ask once more if an answer does not
+  fit the type; this answer fits.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > retries: 1
+  ~Report(title, risks: list[str], score: int)
+  [snaps: list] = `[]`
+  [report: Stream[Report]] << Review the parser change.
+  > loop [snap]: `report`:
+      `snaps.append(snap.ready_fields())`
+  > show: `report`
+  = `snaps`
+answers:
+  - {title: Parser review, risks: [null deref], score: 7}
+predict:
+  kind: choice
+  question: What does `snaps` hold at the end?
+  choices:
+    - text: "One entry, `('title', 'risks', 'score')`: a snapshot comes once the whole report is in."
+      when: "value == \"[('title', 'risks', 'score')]\""
+    - text: "Three entries, one field each: `('title',)`, `('risks',)`, `('score',)`."
+      when: "value == \"[('title',), ('risks',), ('score',)]\""
+      why: A snapshot holds every field finished so far, not only the newest one.
+    - text: Three entries, each holding every field finished so far.
+      when: "value == \"[('title',), ('title', 'risks'), ('title', 'risks', 'score')]\""
+  explain: |
+    Kedi publishes a snapshot each time fields finish, holding every field finished so far. A
+    field finishes when its value has closed in the model's output and validates against its
+    type: `title` when `risks` begins, `risks` when its list closes, `score` at the end of the
+    object. `> show:` prints each field once, as it finishes, one `name: value` line each. The
+    value of `report` is the whole `Report`, as `[report: Report] <<` would give.
+assert:
+  - "requests == 1"
+  - "schema(0)['properties']['score']['type'] == 'integer'"
+  - "value == \"[('title',), ('title', 'risks'), ('title', 'risks', 'score')]\""
+  - "stdout == \"title: Parser review\\nrisks: ['null deref']\\nscore: 7\\n\""
+variants:
+  - id: is-ready
+    label: "Record `snap.is_ready(\"score\")` instead"
+    edits:
+      - find: "snap.ready_fields()"
+        replace: "snap.is_ready(\"score\")"
+    explain: |
+      `[False, False, True]`: `score` is ready only in the last snapshot. A snapshot gives a
+      field's value only once the field has finished (reading `snap.score` earlier raises
+      `FieldNotStreamed`), so ask `is_ready` or `ready_fields()` before you read a field.
+    assert:
+      - "value == '[False, False, True]'"
+  - id: capped
+    label: "Allow only scores 1 to 5"
+    edits:
+      - find: "score: int"
+        replace: "score: Literal[1, 2, 3, 4, 5]"
+    answers:
+      - {title: Parser review, risks: [null deref], score: 7}
+      - {title: Parser rewrite, risks: [], score: 4}
+    explain: |
+      `7` does not fit, so Kedi sends a correction and the model answers again, with a new title,
+      no risks and `score: 4`. Only `score` changes. `title` and `risks` had already streamed,
+      and a field that streamed keeps the value readers saw; the correction fills only the field
+      that had not.
+    assert:
+      - "requests == 2"
+      - "stdout == \"title: Parser review\\nrisks: ['null deref']\\nscore: 4\\n\""
+      - "value == \"[('title',), ('title', 'risks'), ('title', 'risks', 'score')]\""
+  - id: stream-int
+    label: "Stream an `int` instead"
+    edits:
+      - find: "[report: Stream[Report]]"
+        replace: "[report: Stream[int]]"
+    explain: |
+      Refused before anything is sent: `Stream[int] is not a stream`. A structured stream
+      publishes fields, and a single number has none to publish before it is whole. The message
+      lists the four kinds of stream there are.
+    assert:
+      - "requests == 0"
+      - "error_type == 'TypeError'"
+      - "error.startswith('Stream[int] is not a stream')"
+takeaway: A `Stream[Report]` publishes a snapshot each time fields finish; a field that has streamed keeps its value, even through a correction.

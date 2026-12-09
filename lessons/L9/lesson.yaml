@@ -1,0 +1,30 @@
+id: L9
+number: 9
+title: Streams
+summary: A `Stream[...]` capture lets you read an answer while it arrives. See what its readers get, what its value is, and what Kedi stops doing after the first chunk.
+intro: |
+  Every call so far gave you its answer once it was complete. A stream gives you the pieces as
+  they arrive. You ask for one in the type of a raw capture: `Stream[str]` streams the model's
+  text, and `Stream[Report]` streams the fields of a type as they finish. (Kedi also has
+  `Stream[Commentary]`, what an agent says while it works, and `Stream[Audio]`, speech.)
+
+  A stream is still a capture with one value. Two readers, `> show:` and `> loop`, take the
+  chunks as they come; every other read waits for the value. The labs ask what each reader
+  gets, and what Kedi does when something fails once a reader has seen part of the answer.
+labs: [L9.1, L9.2]
+reverse:
+  lab: L9.1
+  target: fallback
+  question: This program sent the requests on the right. Which one change to the base program did that?
+  explain: Three requests to luna, then the same prompt to `openai/gpt-6.1-sol`. That is a fallback after luna's 503s, and Kedi could still fall back because no chunk had arrived yet.
+outro: |
+  A stream changes how the answer comes back, not what Kedi sends. `> show:` and `> loop` read
+  the chunks as they arrive, and every reader sees all of them, from the first. Every other
+  read waits for the value, which is exactly what the plain capture would give. Only a raw
+  capture streams, and only a type with fields streams fields.
+
+  Once a reader has seen a chunk, Kedi does not take it back: it neither retries nor falls back
+  after the first chunk, and a field that has streamed keeps its value through a correction.
+
+  A stream is one answer, read early. Next: sessions, an exchange with a model that stays open
+  and takes more input as it goes.

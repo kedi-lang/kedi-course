@@ -11,8 +11,8 @@ intro: |
   under the program, and see what the change does to the request. Guess before each one.
   Two changes at once teach you about neither.
 
-  The right-hand panel is *what the model sees*: the instruction parts Kedi writes, the
-  messages as they reach the model, the tools it offers and the shape of answer it asks for.
+  The blue panel is *what the model sees*: the instruction parts Kedi writes, the messages
+  as they reach the model, the tools it offers and the shape of answer it asks for.
 labs: [L1.1, L1.2, L1.3, L1.4]
 reverse:
   lab: L1.1

@@ -1,0 +1,27 @@
+id: L3
+number: 3
+title: Types are contracts
+summary: Kedi checks every answer against the type you wrote. See what happens when an answer does not fit, and how bounds and allowed values tighten the contract.
+intro: |
+  L1 showed that a type goes to the schema, not into the sentence. This lesson shows the other
+  half: Kedi checks every answer against that same type, and an answer that does not fit is
+  never handed to your program.
+
+  In each lab the scripted model gets it wrong first and right when asked again. Watch how
+  many requests that takes, and who decides whether there is a second one.
+labs: [L3.1, L3.2]
+reverse:
+  lab: L3.1
+  target: retry
+  question: This program sent the requests shown here. Which one change to the base program did that?
+  explain: |
+    The second request carries Kedi's own correction, `The answer did not validate`, and there
+    are no artifact instructions or tools, so it is still direct mode, with `> retries: 1`. An
+    agent also sends twice, but with its artifact instructions and tools, and with the
+    framework's correction instead of Kedi's.
+outro: |
+  A type is a contract Kedi enforces. The schema tells the model what fits, and Kedi checks the
+  answer against the same type, bounds and allowed values included. In direct mode an answer
+  that does not fit stops the statement after one request, unless `> retries:` asks for more;
+  an agent brings the framework's own retry. Next: control flow, where a condition can be plain
+  Python or a claim the model judges, and statements that run at the same time.

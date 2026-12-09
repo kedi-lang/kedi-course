@@ -1,0 +1,97 @@
+id: L6.3
+title: What if nobody approves?
+intro: |
+  An agent may call `save_note`, a procedure with no `> tool:` block, and the program sets no
+  `> approval:`. The scripted model calls `save_note` once, then reports a status. The body
+  prints a line when it runs.
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  @save_note(text: str) -> str:
+    `print(f"saved: {text}")`
+    = saved
+  > use: save_note
+  >> Save a note that says hello, then report [status].
+  = <status>
+answers:
+  - {tool: save_note, args: {text: hello}}
+  - {status: "The note was not saved: the tool was denied."}
+predict:
+  kind: choice
+  question: What happens to the call?
+  choices:
+    - text: The note is saved, and the model reports it.
+      when: "'saved: hello' in stdout"
+    - text: The run stops with an approval error.
+      when: "not ok"
+    - text: Kedi denies the call, tells the model, and the run goes on.
+      when: "ok and requests == 2 and stdout == ''"
+  explain: |
+    Two requests, and the body never ran. A procedure that declares no `risk:` counts as
+    `mutating`, and with no policy Kedi denies mutating calls. The denial goes back to the model
+    as the call's result, starting `Tool 'save_note' was denied: no approval policy configured`,
+    so the model can report it. This page runs the program without a terminal. When you run it
+    with `kedi FILE` in a terminal, Kedi asks you instead: Allow once, Deny, or Allow always for
+    this run.
+assert:
+  - "ok"
+  - "requests == 2"
+  - "stdout == ''"
+  - "any(m['role'] == 'tool' and m['text'].startswith(\"Tool 'save_note' was denied: no approval policy configured\") for m in messages(1))"
+variants:
+  - id: direct
+    label: "Run it in direct mode (`> adapter: pydantic`)"
+    edits:
+      - find: "> agent: pydantic"
+        replace: "> adapter: pydantic"
+    answers:
+      - {status: The note is saved., kedi_tool_calls: [{tool: save_note, args: {text: hello}}]}
+    explain: |
+      The statement fails. In direct mode Kedi takes every call in the answer through approval
+      before any body runs, and no later request exists to report a denial in, so the denial
+      fails the statement. The body never runs.
+    assert:
+      - "not ok"
+      - "stdout == ''"
+      - "error.startswith(\"Tool 'save_note' was denied: no approval policy configured\")"
+  - id: allow
+    label: "Add `> approval: allow`"
+    edits:
+      - find: "> use: save_note\n"
+        replace: "> approval: allow\n> use: save_note\n"
+    answers:
+      - {tool: save_note, args: {text: hello}}
+      - {status: The note is saved.}
+    explain: |
+      The policy allows mutating tools, so the body runs, prints `saved: hello`, and request 2
+      carries its result, `saved`.
+    assert:
+      - "stdout == 'saved: hello\\n'"
+      - "any(m['role'] == 'tool' and m['text'] == 'saved' for m in messages(1))"
+  - id: deny
+    label: "Add `> approval: deny`"
+    edits:
+      - find: "> use: save_note\n"
+        replace: "> approval: deny\n> use: save_note\n"
+    explain: |
+      Denied again, for a different reason: `Tool 'save_note' was denied: static deny policy`.
+      As in the base, the run goes on and the model reports the denial.
+    assert:
+      - "stdout == ''"
+      - "any(m['role'] == 'tool' and m['text'] == \"Tool 'save_note' was denied: static deny policy\" for m in messages(1))"
+  - id: read-only
+    label: "Declare it read-only (`risk: read_only`)"
+    edits:
+      - find: "-> str:\n"
+        replace: "-> str:\n  > tool:\n    risk: read_only\n"
+    answers:
+      - {tool: save_note, args: {text: hello}}
+      - {status: The note is saved.}
+    explain: |
+      The body runs with no policy at all. Without a policy Kedi allows read-only tools and
+      denies the rest, so the risk a tool declares decides. Here the declaration is false and lets
+      a write through: declare `read_only` only for a tool that only reads.
+    assert:
+      - "stdout == 'saved: hello\\n'"
+      - "any(m['role'] == 'tool' and m['text'] == 'saved' for m in messages(1))"
+takeaway: A tool is `mutating` unless it declares otherwise, and a mutating call needs a policy. Without one, an agent is told no and a direct statement fails.

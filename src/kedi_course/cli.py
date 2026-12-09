@@ -23,9 +23,11 @@ def _panel(facts: dict) -> str:
             text = message["text"].replace("\n", "\n      ")
             lines.append(f"  {message['role']}{name}: {text}")
         for tool in request["tools"]:
-            lines.append(f"  tool offered: {tool['name']}")
+            lines.append(f"  tool offered: {tool['name']}: {tool['description']}")
         if request["schema"] is not None:
             lines.append(f"  output schema: {json.dumps(request['schema'])}")
+        if request["answer_schema"] is not None:
+            lines.append(f"  the answer as sent: {json.dumps(request['answer_schema'])}")
     outcome = facts["outcome"]
     if not facts["requests"]:
         lines.append("── Nothing was sent to a model.")
@@ -36,6 +38,10 @@ def _panel(facts: dict) -> str:
     else:
         where = f" (line {outcome['line']})" if outcome.get("line") else ""
         lines.append(f"── {outcome['type']}{where}: {outcome['message']}")
+    for warning in facts["warnings"]:
+        lines.append(f"── Editor warning, line {warning['line']} ({warning['code']}): {warning['message']}")
+    if facts.get("max_in_flight") is not None:
+        lines.append(f"── At most {facts['max_in_flight']} request(s) in flight at once.")
     if facts["synthetic"]:
         lines.append("── Some answers were synthetic: schema-valid placeholders, not a model's words.")
     lines.append(f"── {len(facts['requests'])} model request(s).")
@@ -52,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     run_cmd = commands.add_parser("run", help="run a Kedi file offline and show what the model sees")
     run_cmd.add_argument("file", type=Path)
     run_cmd.add_argument("--answers", help="the model's answers in order, as a JSON list")
+    run_cmd.add_argument("--parallel", action="store_true", help="run independent statements at once, as kedi FILE does")
     args = parser.parse_args(argv)
     if args.command == "build":
         from .build import LabError, build
@@ -75,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{lesson['id']} builds: {len(lesson['labs'])} labs")
         return 0
     answers = json.loads(args.answers) if args.answers else None
-    print(_panel(run(args.file.read_text(), answers, cwd=str(args.file.resolve().parent))))
+    print(_panel(run(args.file.read_text(), answers, cwd=str(args.file.resolve().parent), parallel=args.parallel)))
     return 0
 
 

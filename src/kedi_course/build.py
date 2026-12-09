@@ -18,7 +18,6 @@ import html
 import json
 import shutil
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +28,7 @@ from kedi import __version__ as KEDI_VERSION
 from kedi.idle_input import _TOKEN_STYLES
 from kedi.lsp.features import SEMANTIC_TOKEN_TYPES, compute_semantic_tokens_full
 
-from .harness import run
+from .harness import ProgramDidNotFinish, run
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION = 1
@@ -124,17 +123,32 @@ class Facts:
             "schema": lambda i=0: request(i)["schema"],
             "schema_text": lambda i=0: json.dumps(request(i)["schema"]),
             "tools": lambda i=0: [tool["name"] for tool in request(i)["tools"]],
+            "tool_text": lambda i, name: _tool(request(i), name)["description"],
+            "tool_schema": lambda i, name: _tool(request(i), name)["parameters"],
+            "answer_schema": lambda i=0: request(i)["answer_schema"],
+            "answer_schema_text": lambda i=0: json.dumps(request(i)["answer_schema"]),
+            "users": lambda: [
+                m["text"] for r in requests for m in r["messages"] if m["role"] == "user"
+            ],
             "models": [request["model"] for request in requests],
+            "warnings": [warning["code"] for warning in data.get("warnings", [])],
             "max_in_flight": data.get("max_in_flight"),
             "len": len,
             "any": any,
             "all": all,
             "sorted": sorted,
+            "range": range,
+            "list": list,
+            "set": set,
+            "str": str,
+            "min": min,
+            "max": max,
         }
 
     def eval(self, expression: str, where: str) -> Any:
         try:
-            return eval(expression, {"__builtins__": {}}, self.scope())  # noqa: S307 - lab files are ours.
+            # One namespace, so comprehensions see the facts too.
+            return eval(expression, {"__builtins__": {}, **self.scope()})  # noqa: S307 - lab files are ours.
         except LabError as exc:
             raise LabError(f"{where}: {expression!r}: {exc}") from None
         except Exception as exc:
@@ -145,19 +159,18 @@ class Facts:
 
         # The model id is shown on its own; what is compared is what Kedi sent and got back.
         requests = [{k: v for k, v in request.items() if k != "model"} for request in self.data["requests"]]
-        return json.dumps({"outcome": self.data["outcome"], "requests": requests, "stdout": self.data["stdout"]}, sort_keys=True)
+        seen = {key: self.data.get(key) for key in ("outcome", "stdout", "warnings", "max_in_flight")}
+        return json.dumps({**seen, "requests": requests}, sort_keys=True)
+
+
+def _tool(request: dict[str, Any], name: str) -> dict[str, Any]:
+    for tool in request["tools"]:
+        if tool["name"] == name:
+            return tool
+    raise LabError(f"no tool {name!r} was offered ({[tool['name'] for tool in request['tools']]})")
 
 
 # ------------------------------------------------------------------ labs
-
-
-@dataclass
-class Variant:
-    id: str
-    label: str
-    explain: str
-    source: str
-    answers: list[Any]
 
 
 def _apply(base: str, edits: list[dict[str, str]], where: str) -> str:
@@ -188,9 +201,19 @@ def _diff(base: str, variant: str) -> dict[str, Any]:
             marks[index] = "added"
         for index in range(a1, a2):
             removed.append({"before": b1, "line": base_lines[index]})
-    if not changed:
-        raise LabError("a variant must change the program")
-    return {"spot": min(changed), "marks": marks, "removed": removed}
+    return {"spot": min(changed) if changed else None, "marks": marks, "removed": removed}
+
+
+def _spot(base: str, edits: list[dict[str, str]]) -> dict[str, int]:
+    """The base line a reader clicks to make a change: where its first edit's text begins."""
+
+    for edit in edits:
+        find = edit["find"]
+        start = base.find(find)
+        if start >= 0:
+            start += len(find) - len(find.lstrip())
+            return {"spot": base.count("\n", 0, start)}
+    return {}
 
 
 def _check_keys(data: dict[str, Any], allowed: set[str], required: set[str], where: str) -> None:
@@ -204,7 +227,7 @@ def _check_keys(data: dict[str, Any], allowed: set[str], required: set[str], whe
 
 def build_lab(path: Path) -> dict[str, Any]:
     raw = yaml.safe_load(path.read_text())
-    where = str(path.relative_to(ROOT))
+    where = f"{path.parent.name}/{path.name}"
     _check_keys(
         raw,
         {"id", "title", "intro", "base", "answers", "predict", "variants", "assert", "takeaway", "optional", "parallel"},
@@ -214,7 +237,7 @@ def build_lab(path: Path) -> dict[str, Any]:
     base_source = raw["base"].rstrip("\n") + "\n"
     parallel = bool(raw.get("parallel"))
     cwd = str(path.parent)  # A lab's files (images, documents) sit next to it.
-    base = Facts(run(base_source, raw.get("answers"), parallel=parallel, cwd=cwd))
+    base = Facts(_run(base_source, raw.get("answers"), parallel, cwd, where))
     for expression in raw.get("assert") or []:
         if not base.eval(expression, f"{where} assert"):
             raise LabError(f"{where}: assertion failed on the base program: {expression}")
@@ -227,31 +250,37 @@ def build_lab(path: Path) -> dict[str, Any]:
         raise LabError(f"{where}: a lab has 2 to 5 variants")
     for entry in raw["variants"]:
         vwhere = f"{where} variant {entry.get('id')!r}"
-        _check_keys(entry, {"id", "label", "explain", "edits", "answers", "assert"}, {"id", "label", "explain", "edits"}, vwhere)
+        _check_keys(entry, {"id", "label", "explain", "edits", "answers", "assert"}, {"id", "label", "explain"}, vwhere)
         if entry["id"] in seen_ids:
             raise LabError(f"{vwhere}: duplicate id")
         seen_ids.add(entry["id"])
-        source = _apply(base_source, entry["edits"], vwhere)
-        facts = Facts(run(source, entry.get("answers", raw.get("answers")), parallel=parallel, cwd=cwd))
+        edits = entry.get("edits") or []
+        source = _apply(base_source, edits, vwhere)
+        answers = entry.get("answers", raw.get("answers"))
+        if source == base_source and answers == raw.get("answers"):
+            raise LabError(f"{vwhere}: a variant changes the program, or the model's answers")
+        facts = Facts(_run(source, answers, parallel, cwd, vwhere))
         for expression in entry.get("assert") or []:
             if not facts.eval(expression, f"{vwhere} assert"):
                 raise LabError(f"{vwhere}: assertion failed: {expression}")
-        guess = _guess(base, facts)
+        guess, also = _guess(base, facts)
         variants.append(
             {
                 "id": entry["id"],
-                "label": entry["label"],
+                "label": _md_inline(entry["label"]),
                 "explain": _md_inline(entry["explain"]),
                 "lines": highlight(source.rstrip("\n")),
-                "diff": _diff(base_source.rstrip("\n"), source.rstrip("\n")),
+                "diff": {**_diff(base_source.rstrip("\n"), source.rstrip("\n")), **_spot(base_source, edits)},
+                "model_only": source == base_source,
                 "guess": guess,
+                "also": also,
                 "facts": facts.data,
             }
         )
     content = json.dumps({"raw": raw, "kedi": KEDI_VERSION}, sort_keys=True, default=str)
     return {
         "id": raw["id"],
-        "title": raw["title"],
+        "title": _md_inline(raw["title"]),
         "optional": bool(raw.get("optional")),
         "intro": _md(raw.get("intro", "")),
         "takeaway": _md(raw.get("takeaway", "")),
@@ -263,14 +292,27 @@ def build_lab(path: Path) -> dict[str, Any]:
     }
 
 
-def _guess(base: Facts, variant: Facts) -> str:
-    """How a variant's result compares with the base's: the reader's one-tap guess."""
+def _run(source: str, answers: Any, parallel: bool, cwd: str, where: str) -> dict[str, Any]:
+    try:
+        return run(source, answers, parallel=parallel, cwd=cwd)
+    except ProgramDidNotFinish as exc:
+        raise LabError(f"{where}: {exc}") from None
+
+
+def _fails_before_sending(facts: Facts) -> bool:
+    return facts.data["outcome"]["kind"] == "error" and not facts.data["requests"]
+
+
+def _guess(base: Facts, variant: Facts) -> tuple[str, list[str]]:
+    """How a variant's result compares with the base's: the reader's one-tap guess, and any
+    other guess that is also right (a variant that fails before sending, on a base that does
+    too but differently, is also a different result)."""
 
     if variant.signature() == base.signature():
-        return "same"
-    if variant.data["outcome"]["kind"] == "error" and not variant.data["requests"]:
-        return "fails"  # It fails before anything reaches the model.
-    return "different"
+        return "same", []
+    if _fails_before_sending(variant):
+        return "fails", ["different"] if _fails_before_sending(base) else []
+    return "different", []
 
 
 def _prediction(spec: dict[str, Any], base: Facts, source: str, where: str) -> dict[str, Any]:
@@ -306,7 +348,7 @@ def _prediction(spec: dict[str, Any], base: Facts, source: str, where: str) -> d
         return {
             "kind": kind,
             "question": question,
-            "items": [{"id": str(item), "label": labels.get(str(item), str(item))} for item in shuffled],
+            "items": [{"id": str(item), "label": _md_inline(labels.get(str(item), str(item)))} for item in shuffled],
             "answer": [str(item) for item in answer],
             "explain": _md_inline(spec.get("explain", "")),
         }
@@ -337,7 +379,7 @@ def _md_inline(text: str) -> str:
 
 def build_lesson(directory: Path) -> dict[str, Any]:
     raw = yaml.safe_load((directory / "lesson.yaml").read_text())
-    where = str((directory / "lesson.yaml").relative_to(ROOT))
+    where = f"{directory.name}/lesson.yaml"
     _check_keys(raw, {"id", "number", "title", "summary", "intro", "labs", "reverse", "outro"},
                 {"id", "number", "title", "summary", "labs"}, where)
     labs = [build_lab(directory / f"{lab_id}.yaml") for lab_id in raw["labs"]]
@@ -393,7 +435,7 @@ def _page(title: str, body: str, *, depth: int, data: dict[str, Any] | None = No
 <main id="main">
 {body}
 </main>
-<footer class="foot">Every result on this page was computed offline by Kedi {KEDI_VERSION} with a scripted model: no key, no cost. Edit the course in <code>labs/</code> and run <code>kedi-course build</code>.</footer>
+<footer class="foot">Every result on this page was computed offline by Kedi {KEDI_VERSION} with a scripted model: no key, no cost. To see what your own program sends, run <code>kedi-course run FILE</code>.</footer>
 {payload}<script src="{prefix}assets/course.js"></script>
 </body>
 </html>
@@ -410,9 +452,9 @@ def build_site(out: Path) -> None:
     for asset in ("course.js", "course.css"):
         shutil.copy(ROOT / "web" / asset, out / "assets" / asset)
     items = "\n".join(
-        f'<li><a href="{lesson["id"]}/index.html"><span class="num">{lesson["number"]}</span> '
-        f'<span class="t">{html.escape(lesson["title"])}</span></a><p>{lesson["summary"]}</p>'
-        f'<p class="count">{sum(not lab["optional"] for lab in lesson["labs"])} labs</p></li>'
+        f'<li><span class="num">{lesson["number"]}</span><div>'
+        f'<a href="{lesson["id"]}/index.html">{html.escape(lesson["title"])}</a><p>{lesson["summary"]}</p>'
+        f'<p class="labs-count">{sum(not lab["optional"] for lab in lesson["labs"])} labs</p></div></li>'
         for lesson in lessons
     )
     home = (ROOT / "web" / "home.md").read_text()

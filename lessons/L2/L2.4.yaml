@@ -1,0 +1,68 @@
+id: L2.4
+title: Which characters are syntax?
+intro: |
+  Prompts are prose, and prose has arrows and comparisons in it. Kedi has to tell which `<`
+  and `>` start a substitution and which are just text. It decides before anything is sent.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  >> Plan: fetch -> parse when 4 >= 3, then [step].
+  >> Is 3 < 4 true? [ok: bool]
+  = `(step, ok)`
+answers:
+  - {step: store}
+  - true
+predict:
+  kind: line
+  question: Kedi refuses this program before it sends anything. Which line does it point at?
+  explain: |
+    Line 4: `'<' at column 9 is never closed; write '\<' for a literal '<'`. Arrows and
+    comparisons such as `->`, `>=` and `<=` are plain text, so line 3 is fine. Any other `<`
+    or `>` is a delimiter, and one without its partner is almost always a typo for `<field>`,
+    so Kedi stops instead of sending it as written.
+assert:
+  - "requests == 0"
+  - "error_line == 4"
+  - "error.startswith(\"'<' at column 9 is never closed\")"
+variants:
+  - id: escape
+    label: Escape it as `\<`
+    edits:
+      - find: "Is 3 < 4"
+        replace: "Is 3 \\< 4"
+    explain: |
+      Both prompts go out. The backslash only tells Kedi the `<` is text, so the model reads
+      `Is 3 < 4 true? [ok]` without it, and line 3 reaches the model exactly as written.
+    assert:
+      - "requests == 2"
+      - "'Plan: fetch -> parse when 4 >= 3, then [step].' in user(0) + user(1)"
+      - "'Is 3 < 4 true? [ok]' in user(0) + user(1)"
+  - id: less-equal
+    label: Ask `3 <= 4` instead
+    edits:
+      - find: "Is 3 < 4"
+        replace: "Is 3 <= 4"
+    explain: |
+      `<=` is one of the comparisons Kedi reads as text, like `>=` on line 3, so it needs no
+      escape and the model reads `Is 3 <= 4 true? [ok]`.
+    assert: ["requests == 2", "'Is 3 <= 4 true? [ok]' in user(0) + user(1)"]
+  - id: greater
+    label: Ask `4 > 3` instead
+    edits:
+      - find: "Is 3 < 4"
+        replace: "Is 4 > 3"
+    explain: |
+      A lone `>` is a delimiter too, and it closes nothing, so the program is refused at the
+      same spot: `'>' at column 9 closes nothing; write '\>' for a literal '>'`.
+    assert: ["requests == 0", "error_line == 4", "'closes nothing' in error"]
+  - id: python-string
+    label: Write the comparison as a Python string in backticks
+    edits:
+      - find: "Is 3 < 4"
+        replace: "Is `\"3 < 4\"`"
+    explain: |
+      Backticks run Python and insert its text, and inside them `<` is just a character. The
+      model reads the same `Is 3 < 4 true? [ok]` as with the escape.
+    assert: ["requests == 2", "'Is 3 < 4 true? [ok]' in user(0) + user(1)"]
+takeaway: 'In template text `<`, `>`, `[`, `]` and the backtick are delimiters, but arrows and comparisons are plain text. A delimiter without its partner stops the program before anything is sent.'
+optional: true

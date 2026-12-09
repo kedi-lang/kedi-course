@@ -1,0 +1,95 @@
+id: L4.1
+title: The trailing colon
+intro: |
+  `> if:` picks a branch. The condition here is a Python expression in backticks, and the
+  numbers it compares are already in the program. Who decides which branch runs?
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [city] = Ankara
+  [population: int] = `5_800_000`
+  [minimum: int] = `5_000_000`
+  > if: `population > minimum`:
+    = <city> is a major city.
+  > else:
+    = <city> is a smaller city.
+answers:
+  - true
+predict:
+  kind: choice
+  question: How many requests does this program send to the model?
+  choices:
+    - text: None. Python evaluates the condition.
+      when: "requests == 0"
+    - text: One. The model checks the condition.
+      when: "requests == 1"
+      why: Only a condition without the trailing colon goes to the model.
+    - text: Two. One for the condition, one for the branch that runs.
+      when: "requests == 2"
+      why: "A branch that only returns text (`= ...`) never asks a model anything."
+  explain: |
+    The colon after the backticks makes the condition deterministic: Python evaluates
+    `population > minimum` once, gets `True`, and only the first branch runs. The condition must
+    be an exact `bool`, and no model is involved, so nothing is sent.
+assert:
+  - "requests == 0"
+  - "value == \"'Ankara is a major city.'\""
+variants:
+  - id: no-colon
+    label: Delete the trailing colon
+    edits:
+      - find: "> if: `population > minimum`:"
+        replace: "> if: `population > minimum`"
+    explain: |
+      Without the colon the condition is a claim for the model, and a claim cannot hold a bare
+      backtick expression: Kedi needs `<...>` around it to know where its value goes in the
+      sentence. Kedi refuses the program before it runs.
+    assert: ["requests == 0", "error_type == 'KediParseError'"]
+  - id: claim
+    label: Delete the colon and wrap the expression in `<...>`
+    edits:
+      - find: "> if: `population > minimum`:"
+        replace: "> if: <`population > minimum`>"
+    explain: |
+      Now the condition is a claim, and Kedi renders it like any template: Python runs first, so
+      the model reads `Claim: true` under Kedi's claim instructions and must answer with a
+      boolean. The branch is the same, but a request was spent on judging the word `true`.
+    assert:
+      - "requests == 1"
+      - "system(0) == ['runtime.claim']"
+      - "user(0) == 'Claim: true'"
+      - "schema(0)['type'] == 'boolean'"
+      - "value == \"'Ankara is a major city.'\""
+  - id: prose
+    label: Write the condition as a sentence
+    edits:
+      - find: "> if: `population > minimum`:"
+        replace: "> if: <city> has more than <`minimum`> residents"
+    explain: |
+      A claim is for what your data cannot decide. The model reads
+      `Claim: Ankara has more than 5000000 residents` (``<`minimum`>`` renders the number) and
+      Kedi's instructions: weigh the current context first, then tools, then what it reliably
+      knows, and return false if the claim is contradicted or unknown. `population` plays no
+      part now.
+    assert:
+      - "requests == 1"
+      - "system(0) == ['runtime.claim']"
+      - "user(0) == 'Claim: Ankara has more than 5000000 residents'"
+      - "'return false if it is contradicted or you do not know' in system_text(0)"
+  - id: not-bool
+    label: Test `population` itself
+    edits:
+      - find: "> if: `population > minimum`:"
+        replace: "> if: `population`:"
+    explain: |
+      Kedi does not apply truthiness to numbers, strings or lists. `5800000` is an `int`, not
+      `True`, so the condition fails when it runs, before either branch and before any request.
+      Write the comparison you mean.
+    assert:
+      - "requests == 0"
+      - "error_type == 'TypeError'"
+      - "'must return an exact bool; received int' in error"
+      - "error_line == 6"
+takeaway: |
+  A trailing colon keeps a condition in Python, with nothing sent. Without it the condition is
+  a claim the model judges, so save claims for what your program cannot compute.

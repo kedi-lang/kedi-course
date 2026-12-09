@@ -1,0 +1,27 @@
+id: L5
+number: 5
+title: Profiles, instructions, history; direct versus agent mode
+summary: Your instructions, profiles, the mode and history all change the request. See where each one lands.
+intro: |
+  A request is more than its prompt. A real program also tells the model who to be, runs some
+  calls as an agent, and lets later calls build on earlier ones. Each of these changes the
+  request, and none of them changes your templates.
+
+  This lesson watches two places in the request. The **system text** is built from instruction
+  parts: Kedi's, yours, and the ones the mode brings. The **messages** are the prompt alone,
+  unless history replays earlier prompts and answers before it.
+labs: [L5.1, L5.3, L5.2]
+reverse:
+  lab: L5.3
+  target: instructions
+  question: This program sent the requests on the right. Which one change to the base program did that?
+  explain: The second request gained a `profile.instructions` part and still replays the first prompt and answer. New instructions keep the lane; a new model would have started a fresh one.
+outro: |
+  Kedi builds the system text from parts in a fixed order: the template's contract, your
+  instructions, then the contracts agent mode brings for tools and artifacts. A profile
+  replaces the instructions in force, and a capability adds to them. History fills the
+  messages with earlier prompts and answers, one lane per adapter, model and setup.
+
+  Next: tools. In agent mode the tool-call instructions you saw here come with a loop that
+  sends a tool's result back to the model. Direct mode has no such loop, so what happens to a
+  tool there?

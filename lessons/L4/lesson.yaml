@@ -1,0 +1,31 @@
+id: L4
+number: 4
+title: Control flow, claims, concurrency
+summary: One colon decides whether Python or the model judges a condition, and the program itself decides which requests go out together.
+intro: |
+  Kedi programs branch with `> if:` and repeat with `> loop:`. A condition can be a Python
+  expression that your program evaluates, or a claim in words that the model judges. The two
+  look almost the same on the page, and only one of them sends a request.
+
+  Kedi also decides on its own which model calls can run at the same time. You write no
+  operator for it: the dataflow in the program is the plan. The second lab runs programs the
+  way `kedi FILE` runs them and counts how many requests overlap.
+labs: [L4.1, L4.2]
+reverse:
+  lab: L4.1
+  target: claim
+  question: This program sent the request shown. Which one change to the base program did that?
+  explain: |
+    Wrapping the expression in `<...>` and dropping the colon turns it into a claim. Python
+    still evaluates it first, so the model is asked whether `true` is true. Deleting the colon
+    alone fails before anything is sent.
+outro: |
+  A trailing colon keeps a condition in Python: it must give an exact `bool`, and nothing is
+  sent. Without the colon the condition is a claim. Kedi renders it like a template and sends
+  it with its claim instructions and a yes-or-no schema. A `> loop:` claim works the same way,
+  and is rendered and judged again before every iteration.
+
+  Independent calls go out together. A call waits for the values it reads, a line that needs a
+  value now holds back the calls after it, and a shared conversation keeps its turns in order.
+  Next: what else goes into a request: profiles, instructions and history, in direct and agent
+  mode.

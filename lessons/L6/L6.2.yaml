@@ -1,0 +1,91 @@
+id: L6.2
+title: Where does the result go?
+intro: |
+  In direct mode the model never sees a tool's result, but the program can keep it.
+  `[weather @get_weather]` is a tool capture: a field tied to the tool `get_weather`. The
+  scripted model answers `{city: Ankara, day: Friday}` for it.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  ~Forecast(summary: str, rain: bool)
+  @get_weather(city: str, day: str) -> Forecast:
+    > tool:
+      risk: read_only
+    = `Forecast(summary=f"showers in {city} on {day}", rain=True)`
+  > use: get_weather
+  [city] = Ankara
+  >> Ada lands in <city> on Friday. The forecast is [weather @get_weather].
+  = `weather`
+answers:
+  - {weather: {city: Ankara, day: Friday}}
+predict:
+  kind: choice
+  question: What does `weather` hold when the program returns it?
+  choices:
+    - text: Text the model wrote about the weather.
+      when: "value.startswith(\"'\")"
+    - text: "The arguments the model wrote: `Ankara` and `Friday`."
+      when: "value.startswith('{')"
+    - text: The `Forecast` that `get_weather` returned.
+      when: "value.startswith('Forecast(')"
+  explain: |
+    `weather` holds `Forecast(summary='showers in Ankara on Friday', rain=True)`, after one
+    request. Kedi tells the model what the field is for: "Fields a tool fills: write that tool's
+    arguments in the field; the program calls the tool after your answer and the field holds its
+    result". The model writes the arguments, Kedi validates them, calls `get_weather`, and binds
+    the tool's own value. The model still never sees the forecast.
+assert:
+  - "requests == 1"
+  - "'The forecast is [weather].' in user(0)"
+  - "'Fields a tool fills' in user(0)"
+  - "value == \"Forecast(summary='showers in Ankara on Friday', rain=True)\""
+variants:
+  - id: plain
+    label: "Make it a plain field: `[weather]`"
+    edits:
+      - find: "[weather @get_weather]"
+        replace: "[weather]"
+    answers:
+      - {weather: "Mild and dry, most likely."}
+    explain: |
+      Now the model fills the field itself, so `weather` is its guess, a string. `get_weather` is
+      still offered, but no field holds its result, and the line about tool fields is gone from
+      the message.
+    assert:
+      - "value == \"'Mild and dry, most likely.'\""
+      - "'Fields a tool fills' not in user(0)"
+      - "schema(0)['properties']['weather']['type'] == 'string'"
+  - id: agent
+    label: "Run it as an agent (`> agent: pydantic`)"
+    edits:
+      - find: "> adapter: pydantic"
+        replace: "> agent: pydantic"
+    answers:
+      - {tool: get_weather, args: {city: Ankara, day: Friday}}
+      - {text: Done.}
+    explain: |
+      The same `Forecast`, after two requests. An agent is told to make the call itself ("Fields
+      a tool fills, not you: call the tool"), reads the result in request 2, and `weather` holds
+      what the tool returned.
+    assert:
+      - "requests == 2"
+      - "'Fields a tool fills, not you' in user(0)"
+      - "any(m['role'] == 'tool' and m['name'] == 'get_weather' for m in messages(1))"
+      - "value == \"Forecast(summary='showers in Ankara on Friday', rain=True)\""
+  - id: space
+    label: "Add a space: `[weather @ get_weather]`"
+    edits:
+      - find: "[weather @get_weather]"
+        replace: "[weather @ get_weather]"
+    explain: Kedi refuses the program before it runs. The `@` belongs to the procedure name, so it has to touch it.
+    assert: ["requests == 0", "error_type == 'KediParseError'", "'right after @' in error"]
+  - id: no-use
+    label: "Remove `> use: get_weather`"
+    edits:
+      - find: "> use: get_weather\n"
+        replace: ""
+    explain: |
+      Nothing is sent. `> use:` offers the tool to the model and `@` says where its result goes;
+      a capture of a tool that is not offered fails with `K-CAPTURE-TOOL`.
+    assert: ["requests == 0", "'K-CAPTURE-TOOL' in error"]
+takeaway: "`[x @tool]` keeps the tool's own value in the program: the model writes the arguments, and Kedi makes the call."

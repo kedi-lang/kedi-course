@@ -1,0 +1,99 @@
+id: L9.1
+title: "Reading `Stream[str]`"
+intro: |
+  `[story: Stream[str]] <<` is a raw ask whose answer you can read while it arrives. `> show:`
+  and `> loop` read the stream; `<story>` in the next prompt reads it too. The scripted model
+  sends its story word by word.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [pieces: list[str]] = `[]`
+  [story: Stream[str]] << Write a very short story about a cat.
+  > show: `story`
+  > loop [piece]: `story`:
+      `pieces.append(piece)`
+  [summary] << Summarize in three words: <story>
+  = `(pieces, summary)`
+answers:
+  - {text: "The cat sat. Then it slept."}
+  - {text: "Cat sits, sleeps."}
+predict:
+  kind: number
+  question: "The story arrives in six pieces. How many lines does `` > show: `story` `` print?"
+  of: "stdout.count('\\n')"
+  explain: |
+    One line. `> show:` prints each piece as it arrives, on the same line, and ends the line
+    when the stream ends. The loop gets the same pieces, one per pass:
+    `['The ', 'cat ', 'sat. ', 'Then ', 'it ', 'slept.']`. How big a piece is depends on the
+    provider (here, one word), so do not rely on it. `<story>` is an ordinary read: it waits
+    for the whole answer, so the second request reads the full story.
+assert:
+  - "requests == 2"
+  - "schema(0) is None"
+  - "stdout == 'The cat sat. Then it slept.\\n'"
+  - "user(1) == 'Summarize in three words: The cat sat. Then it slept.'"
+  - "value == \"(['The ', 'cat ', 'sat. ', 'Then ', 'it ', 'slept.'], 'Cat sits, sleeps.')\""
+variants:
+  - id: replay
+    label: "Move `> show:` below the summary"
+    edits:
+      - find: "> show: `story`\n"
+        replace: ""
+      - find: "= `(pieces, summary)`"
+        replace: "> show: `story`\n= `(pieces, summary)`"
+    explain: |
+      The same line and the same pieces. A stream keeps every chunk from the first, so each
+      reader sees all of them, also one that starts after the call has ended. You can show a
+      stream and loop over it as many times as you like.
+    assert:
+      - "stdout == 'The cat sat. Then it slept.\\n'"
+      - "value == \"(['The ', 'cat ', 'sat. ', 'Then ', 'it ', 'slept.'], 'Cat sits, sleeps.')\""
+  - id: plain
+    label: "Drop `Stream` from the capture"
+    edits:
+      - find: "[story: Stream[str]] <<"
+        replace: "[story] <<"
+    explain: |
+      The requests do not change: streaming changes how the answer comes back, not what Kedi
+      sends. But `story` is now an ordinary `str`, ready only when the call has ended. `> show:`
+      prints the finished text, and the loop walks the string one character at a time, as
+      Python iterates any `str`. Streaming is something you ask for in the type.
+    assert:
+      - "requests == 2"
+      - "stdout == 'The cat sat. Then it slept.\\n'"
+      - "value.startswith(\"(['T', 'h', 'e', ' ', 'c',\")"
+  - id: fallback
+    label: "Add `> fallback: openai/gpt-6.1-sol`, and let luna fail with a 503"
+    edits:
+      - find: "> model: openai/gpt-6-luna\n"
+        replace: "> model: openai/gpt-6-luna\n> fallback: openai/gpt-6.1-sol\n"
+    answers:
+      - {fail: 503}
+      - {fail: 503}
+      - {fail: 503}
+      - {text: "A cat found a sunny spot."}
+      - {text: "Cat finds sun."}
+    explain: |
+      This time luna fails with a 503 before it sends any text. No reader has seen a chunk yet,
+      so Kedi can still try again: it retries twice on luna (the default `request_retries`),
+      then sends the request to the fallback, and the stream carries sol's story. Once the first
+      chunk has arrived, Kedi neither retries nor falls back, because readers have already seen
+      that chunk; a failure then ends the stream with its error.
+    assert:
+      - "requests == 5"
+      - "models[3] == 'openai/gpt-6.1-sol'"
+      - "stdout == 'A cat found a sunny spot.\\n'"
+      - "user(4) == 'Summarize in three words: A cat found a sunny spot.'"
+  - id: template-field
+    label: Stream a template field instead
+    edits:
+      - find: "[story: Stream[str]] << Write a very short story about a cat."
+        replace: ">> A very short story about a cat: [story: Stream[str]]"
+    explain: |
+      Kedi refuses the program before anything is sent: `Template field 'story' cannot stream
+      yet`. For now only a raw capture, `[x: Stream[...]] <<`, streams.
+    assert:
+      - "requests == 0"
+      - "error_type == 'TypeError'"
+      - "error.startswith(\"Template field 'story' cannot stream yet\")"
+takeaway: "`> show:` and `> loop` read a stream's chunks as they arrive; every other read waits for the whole value, the same text a plain capture gives."

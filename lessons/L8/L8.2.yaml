@@ -1,0 +1,73 @@
+id: L8.2
+title: A retry is a request
+intro: |
+  This is the program from L3.1 with `> retries: 1`. The model answers `three` first, which
+  does not fit `int`, and `3` when it is asked again. In L3 the retry saved the run. This time
+  a budget allows one request.
+base: |
+  > budget:
+      request_limit: 1
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > retries: 1
+  [count: int] << How many sides has a triangle?
+  = `count`
+answers:
+  - three
+  - 3
+predict:
+  kind: choice
+  question: How does this run end?
+  choices:
+    - text: "`count` is 3. The retry belongs to the same ask, so the budget does not count it."
+      when: "ok"
+    - text: With the validation error from L3.1, after one request.
+      when: "error_type == 'DirectRetriesExhausted'"
+    - text: With the budget error, before the retry is sent.
+      when: "not ok and 'budget exhausted' in error"
+  explain: |
+    The budget error, after one request. The retry would send the question again with the
+    validation error attached, and that is a second request. Kedi counts requests where they
+    reach the model, not the asks in your program, so a retry needs room in the budget like any
+    other request.
+assert:
+  - "requests == 1"
+  - "error == 'Run request budget exhausted (limit 1, consumed 1)'"
+variants:
+  - id: two
+    label: "Raise it to `request_limit: 2`"
+    edits:
+      - find: "request_limit: 1"
+        replace: "request_limit: 2"
+    explain: |
+      Now the retry fits. The second request carries Kedi's correction, the model answers `3`,
+      and `count` is `3`. One ask with one retry needs a budget of two.
+    assert:
+      - "requests == 2"
+      - "value == '3'"
+      - "any(m['role'] == 'correction' and m['text'].startswith('The answer did not validate') for m in messages(1))"
+  - id: no-retries
+    label: "Remove `> retries: 1`"
+    edits:
+      - find: "> retries: 1\n"
+        replace: ""
+    explain: |
+      Without a retry, the bad answer fails the statement itself, as in L3.1: one request, then
+      the validation error. No second request is attempted, so the budget has nothing to stop.
+    assert:
+      - "requests == 1"
+      - "error_type == 'DirectRetriesExhausted'"
+  - id: agent
+    label: "Run it as an agent (`> agent: pydantic`)"
+    edits:
+      - find: "> adapter: pydantic"
+        replace: "> agent: pydantic"
+    explain: |
+      The request now carries the agent's instruction part and tools, but the run ends the same
+      way: one request, then the budget error. In agent mode the second try is the agent's own
+      repair turn, and Kedi counts that request like any other.
+    assert:
+      - "requests == 1"
+      - "len(tools(0)) > 0"
+      - "error == 'Run request budget exhausted (limit 1, consumed 1)'"
+takeaway: A budget counts requests, not asks. Every second chance you grant spends one.

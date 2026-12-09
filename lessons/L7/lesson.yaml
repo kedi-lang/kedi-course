@@ -1,0 +1,25 @@
+id: L7
+number: 7
+title: Subagents
+summary: A child profile starts with a fresh conversation. See what a `> task` sends it, and which tools let a parent's model delegate.
+intro: |
+  A subagent is a profile that does part of the work in a conversation of its own. A parent
+  profile names its children with `> subagent:`. Then either the program hands a child its work,
+  with `> task` and `> await`, or the parent's model decides, by calling a tool.
+
+  Both labs ask what each model sees. The answers show what a delegation costs, and what can
+  and cannot leak into it.
+labs: [L7.1, L7.2]
+reverse:
+  lab: L7.1
+  target: reference
+  question: The reviewer received the request on the right. Which one change to the base program did that?
+  explain: The change arrives as an attachment and the sentence only names it, so the task prompt references the value with `<<change>>` instead of substituting it.
+outro: |
+  A child starts fresh: its own profile, plus exactly what its task names, so the prompt you
+  write for it is its whole brief. `> task` starts a child without asking the parent's model.
+  `> subagent:` on its own hands that decision to the model, as tools offered on every request,
+  and `> workflow:` trims them.
+
+  Each child is still a model request, and every request can fail, be retried or run over
+  budget. Next: budgets, retries and fallbacks, and how Kedi counts the requests they add.

@@ -1,0 +1,86 @@
+id: L3.2
+title: Bounds and allowed values
+intro: |
+  A type can say more than "a number". `Constraints`, imported from `kedi` in the Python block
+  at the top, adds limits to a type: it goes inside backticks in the metadata slot of
+  `Annotated`. Here the score must be between 0 and 2, and the model answers `5`.
+base: |
+  ```
+  from kedi import Constraints
+  ```
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [score: Annotated[float, `Constraints(ge=0, le=2)`]] << Score the answer.
+  = `score`
+answers:
+  - 5
+  - 1.5
+predict:
+  kind: choice
+  question: The model answers `5`. What does the program do?
+  choices:
+    - text: It returns `5.0`. The bounds are only a hint to the model.
+      when: "ok and value == '5.0'"
+    - text: It returns `2.0`, the nearest value inside the bounds.
+      when: "ok and value == '2.0'"
+    - text: The statement fails with a validation error.
+      when: "not ok and requests == 1"
+  explain: |
+    Kedi checks the answer against the whole type, bounds included, and 5 is more than 2
+    (`less_than_equal`). It never repairs a value: an answer fits or the statement fails. The
+    bounds reach the model too, as `"minimum": 0` and `"maximum": 2` in the schema, but a schema
+    only asks; the check is what holds.
+assert:
+  - "schema(0) == {'type': 'number', 'minimum': 0, 'maximum': 2}"
+  - "error_type == 'DirectRetriesExhausted'"
+  - "'less_than_equal' in error"
+variants:
+  - id: literal
+    label: "Allow only 0, 1 or 2 with `Literal`"
+    edits:
+      - find: "Annotated[float, `Constraints(ge=0, le=2)`]"
+        replace: "Literal[0, 1, 2]"
+    explain: |
+      The schema now lists the allowed values, `"enum": [0, 1, 2]`, and 5 fails with
+      `literal_error`. A `Literal` is the tightest contract: only the values you list fit.
+    assert:
+      - "schema(0) == {'enum': [0, 1, 2], 'type': 'integer'}"
+      - "'literal_error' in error"
+  - id: no-bounds
+    label: "Drop the bounds: plain `float`"
+    edits:
+      - find: "Annotated[float, `Constraints(ge=0, le=2)`]"
+        replace: "float"
+    explain: |
+      Without the bounds, 5 is a valid `float`, so `score` is `5.0`. Nothing else in the program
+      limits the range, so the bounds alone rejected the answer in the base program.
+    assert:
+      - "ok and value == '5.0'"
+      - "schema(0) == {'type': 'number'}"
+  - id: retry
+    label: "Add `> retries: 1`"
+    edits:
+      - find: "> model: openai/gpt-6-luna\n"
+        replace: "> model: openai/gpt-6-luna\n> retries: 1\n"
+    explain: |
+      Kedi's correction quotes the broken bound, `Input should be less than or equal to 2`, so
+      the model knows what to fix. Its second answer, `1.5`, fits.
+    assert:
+      - "requests == 2"
+      - "value == '1.5'"
+      - "any(m['role'] == 'correction' and 'less than or equal to 2' in m['text'] for m in messages(1))"
+  - id: late-prelude
+    label: Move the Python block below the directives
+    edits:
+      - find: "```\nfrom kedi import Constraints\n```\n> adapter: pydantic\n> model: openai/gpt-6-luna\n"
+        replace: "> adapter: pydantic\n> model: openai/gpt-6-luna\n```\nfrom kedi import Constraints\n```\n"
+    explain: |
+      Nothing is sent. Only a Python block that comes first is the prelude, whose names the whole
+      program sees. A later block keeps its import to itself, so the ask's type cannot find
+      `Constraints` and fails before any request.
+    assert:
+      - "requests == 0"
+      - "\"'Constraints' is not defined\" in error"
+takeaway: |
+  The type is the whole contract: bounds and allowed values travel to the model in the schema,
+  and an answer outside them fails instead of being repaired.

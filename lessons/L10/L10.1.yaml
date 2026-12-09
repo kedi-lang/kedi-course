@@ -1,0 +1,84 @@
+id: L10.1
+title: A conversation that stays open
+intro: |
+  `> session [chat]: helper:` opens a session with the profile `helper` and gives it a first
+  input. The loop reads the session's events one at a time. On each `turn_complete` the
+  program sends the next line from `lines` with `> send`, or closes the session when none are
+  left. `> close [result]: chat` then binds what was said.
+base: |
+  > profile: helper:
+    > agent: pydantic
+    > model: openai/gpt-6-luna
+    > instructions: Be brief.
+  [lines: list[str]] = `["What is Kedi?", "Thanks."]`
+  > session [chat]: helper:
+    >> Greet the user.
+  > loop [event]: `chat`:
+    > if: `event.kind == "turn_complete" and len(lines) == 0`:
+      > close: chat
+    > if: `event.kind == "turn_complete" and len(lines) > 0`:
+      > send: chat:
+        >> <`lines.pop(0)`>
+  > close [result]: chat
+  = `[(turn.speaker, turn.text) for turn in result.transcript]`
+answers:
+  - {text: "Hello! How can I help?"}
+  - {text: "A language for programs that call models."}
+  - {text: "You are welcome."}
+predict:
+  kind: number
+  question: The session runs three turns. How many messages does the model read in the third request?
+  of: "len(messages(2))"
+  explain: |
+    Five: the user's three inputs and the model's two earlier replies. A text session runs each
+    turn as an ordinary call with the profile, in a conversation that belongs to the session,
+    so each turn carries the turns before it. Nobody wrote `> history: enabled`. A session keeps
+    its conversation anyway, since carrying it from turn to turn is what a session is for.
+assert:
+  - "requests == 3"
+  - "user(0) == 'Greet the user.'"
+  - "user(1) == 'What is Kedi?'"
+  - "user(2) == 'Thanks.'"
+  - "[m['role'] for m in messages(2)] == ['user', 'model', 'user', 'model', 'user']"
+  - "system(0) == ['profile.instructions', 'artifacts.instructions']"
+  - "value == \"[('user', 'Greet the user.'), ('model', 'Hello! How can I help?'), ('user', 'What is Kedi?'), ('model', 'A language for programs that call models.'), ('user', 'Thanks.'), ('model', 'You are welcome.')]\""
+variants:
+  - id: direct
+    label: "Run the profile in direct mode (`> adapter: pydantic`)"
+    edits:
+      - find: "  > agent: pydantic\n"
+        replace: "  > adapter: pydantic\n"
+    explain: |
+      The same three turns, each carrying the ones before it, and the same transcript. What goes
+      is agent mode's own contract: the `artifacts.instructions` part and its four tools. A
+      session needs an adapter that keeps a conversation, and Pydantic AI keeps one in either
+      mode.
+    assert:
+      - "requests == 3"
+      - "len(messages(2)) == 5"
+      - "system(2) == ['profile.instructions']"
+      - "tools(2) == []"
+  - id: history-disabled
+    label: "Add `> history: disabled` to the profile"
+    edits:
+      - find: "  > instructions: Be brief.\n"
+        replace: "  > instructions: Be brief.\n  > history: disabled\n"
+    explain: |
+      Nothing changes. `> history:` decides whether the program's own calls share a
+      conversation. A session has a conversation of its own, whatever `> history:` says.
+    assert:
+      - "len(messages(2)) == 5"
+  - id: capture
+    label: Ask for a field in the first input
+    edits:
+      - find: "  >> Greet the user."
+        replace: "  >> Greet the user as [greeting]."
+    explain: |
+      Kedi refuses the program before it runs: `Agent input cannot declare output captures`.
+      Session input is what you say to the model, not a template to fill in. Its replies come
+      back as events and in the transcript, so there is no field for an answer to go in.
+    assert:
+      - "requests == 0"
+      - "error_type == 'KediParseError'"
+      - "error == 'Agent input cannot declare output captures'"
+takeaway: Every turn of a session carries the turns before it, whatever `> history:` says or which mode the profile runs in.

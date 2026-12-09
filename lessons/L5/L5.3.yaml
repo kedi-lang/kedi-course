@@ -1,0 +1,80 @@
+id: L5.3
+title: History and lanes
+intro: |
+  Each `>>` block is its own request. `> history: enabled` makes the calls after it share one
+  conversation, so the second template can say "that app" and mean the first answer. What
+  does the second request carry?
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > history: enabled
+  >> Invent a name for a note-taking app: [app_name].
+  >> Write a tagline for that app: [tagline].
+  = <tagline>
+answers:
+  - {app_name: Inkwell}
+  - {tagline: Inkwell keeps every thought.}
+predict:
+  kind: number
+  question: How many messages does the second request carry, not counting the system text?
+  of: "len(messages(1))"
+  explain: |
+    Three: the first prompt, the first answer, then the second prompt. Kedi replays the answer
+    as the JSON text of its fields, `{"app_name":"Inkwell"}`, so the model reads back what it
+    wrote, not the finished sentence.
+assert:
+  - "requests == 2"
+  - "len(messages(0)) == 1"
+  - "[m['role'] for m in messages(1)] == ['user', 'model', 'user']"
+  - "messages(1)[1]['text'] == '{\"app_name\":\"Inkwell\"}'"
+  - "'Invent a name for a note-taking app: [app_name].' in messages(1)[0]['text']"
+variants:
+  - id: no-history
+    label: "Remove `> history: enabled`"
+    edits:
+      - find: "> history: enabled\n"
+        replace: ""
+    explain: |
+      History is off by default, so every call is a conversation of one message and "that app"
+      points at nothing. The program still holds `app_name`; the model sees it only if a prompt
+      writes `<app_name>`.
+    assert: ["len(messages(0)) == 1", "len(messages(1)) == 1"]
+  - id: isolated
+    label: "Call a procedure with `> history: disabled` in between"
+    edits:
+      - find: ">> Write a tagline"
+        replace: "@icon_colour():\n    > history: disabled\n    >> Pick a colour for the app icon: [colour].\n    = <colour>\n[icon] = <icon_colour()>\n>> Write a tagline"
+    answers:
+      - {app_name: Inkwell}
+      - {colour: teal}
+      - {tagline: Inkwell keeps every thought.}
+    explain: |
+      `> history: disabled` makes a stateless scope: the procedure's call neither reads the
+      conversation nor adds to it. It goes out alone, and the tagline request still carries
+      the name exchange and nothing about the colour.
+    assert:
+      - "requests == 3"
+      - "[len(messages(0)), len(messages(1)), len(messages(2))] == [1, 1, 3]"
+      - "all('colour' not in m['text'] for m in messages(2))"
+  - id: other-model
+    label: "Switch to `openai/gpt-6.1-sol` before the second call"
+    edits:
+      - find: ">> Write a tagline"
+        replace: "> model: openai/gpt-6.1-sol\n>> Write a tagline"
+    explain: |
+      History is kept per lane: one adapter, one model, compatible settings and tools. A new
+      model starts a new lane, because Kedi does not feed one setup's conversation to a call
+      that runs differently. The second request is alone again.
+    assert: ["models == ['openai/gpt-6-luna', 'openai/gpt-6.1-sol']", "len(messages(1)) == 1"]
+  - id: instructions
+    label: "Add `> instructions: Be terse.` before the second call"
+    edits:
+      - find: ">> Write a tagline"
+        replace: "> instructions: Be terse.\n>> Write a tagline"
+    explain: |
+      The request changes, but only by a new `profile.instructions` part. Instructions do not
+      start a new lane, so the second request still carries the first prompt and its answer.
+    assert:
+      - "system(1) == ['template.instructions', 'profile.instructions']"
+      - "len(messages(1)) == 3"
+takeaway: With history on, Kedi replays every earlier prompt and answer of the same lane. Switching the model (or the adapter, settings or tools) starts a new lane; new instructions do not.

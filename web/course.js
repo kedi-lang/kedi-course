@@ -36,13 +36,22 @@
     },
   };
 
-  function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+  function plain(htmlText) {
+    // The text of build-time markdown, for screen-reader announcements.
+    const box = document.createElement("div");
+    box.innerHTML = htmlText;
+    return box.textContent;
+  }
+
+  const LONG = 1200; // Longer messages fold, showing their start.
 
   // ------------------------------------------------------------------ the panel: what the model sees
 
   function panelLines(facts) {
     // The panel as lines, for the diff against the base. The model id is shown, not compared.
     const lines = [`requests sent: ${facts.requests.length}`];
+    if (facts.max_in_flight !== undefined && facts.max_in_flight !== null) lines.push(`requests in flight at once: ${facts.max_in_flight}`);
+    for (const warning of facts.warnings || []) lines.push(`editor warning ${warning.code} at line ${warning.line}`);
     facts.requests.forEach((request, i) => {
       lines.push(`request ${i + 1} (${request.kind || "?"})`);
       for (const part of request.system) {
@@ -56,6 +65,7 @@
       }
       for (const tool of request.tools) lines.push(`  tool offered: ${tool.name}`);
       if (request.schema) for (const line of JSON.stringify(request.schema, null, 2).split("\n")) lines.push(`  schema ${line}`);
+      if (request.answer_schema) for (const line of JSON.stringify(request.answer_schema, null, 2).split("\n")) lines.push(`  answer as sent ${line}`);
     });
     if (facts.stdout) for (const line of facts.stdout.trimEnd().split("\n")) lines.push(`printed: ${line}`);
     const outcome = facts.outcome;
@@ -99,13 +109,19 @@
     }
     box.append(el("h4", {}, "Messages, as the model receives them"));
     for (const message of request.messages) {
+      const text = message.text.length > LONG
+        ? el("details", { class: "long" }, el("summary", {}, `${message.text.slice(0, 280)}…`, el("span", { class: "size" }, ` ${message.text.length} characters`)), el("div", { class: "msg-text" }, message.text))
+        : el("div", { class: "msg-text" }, message.text);
       box.append(el("div", { class: "msg" },
         el("span", { class: "role" }, message.name ? `${message.role}\n${message.name}` : message.role),
-        el("div", { class: "msg-text" }, message.text)));
+        el("div", {}, text, message.wrapped ? el("p", { class: "note" }, "The framework wraps this in its own retry notice; the words above are Kedi's.") : null)));
     }
     if (request.tools.length) {
       box.append(el("h4", {}, "Tools the model may call"),
-        el("ul", { class: "tools" }, request.tools.map((tool) => el("li", { title: tool.description }, tool.name))));
+        ...request.tools.map((tool) => el("details", {},
+          el("summary", {}, tool.name),
+          tool.description ? el("p", { class: "msg-text" }, tool.description) : null,
+          el("pre", {}, JSON.stringify(tool.parameters, null, 2)))));
     }
     if (request.schema) {
       box.append(el("details", {},
@@ -113,6 +129,12 @@
         el("pre", {}, JSON.stringify(request.schema, null, 2))));
     } else {
       box.append(el("h4", {}, "Answer schema: none, the answer is plain text"));
+    }
+    if (request.answer_schema) {
+      const added = Object.keys(request.answer_schema.properties || {}).filter((key) => !((request.schema || {}).properties || {})[key] && key !== "response");
+      box.append(el("details", {},
+        el("summary", {}, "The answer as sent", el("span", { class: "size" }, `Kedi adds ${added.join(", ")}`)),
+        el("pre", {}, JSON.stringify(request.answer_schema, null, 2))));
     }
     return box;
   }
@@ -123,7 +145,12 @@
     frag.append(el("p", { class: "count" },
       el("span", { class: "big" }, String(count)),
       el("span", { class: "label" }, count === 1 ? "request reached the model" : "requests reached the model")));
-    if (!count) frag.append(el("p", { class: "nothing" }, "Nothing was sent. Kedi stopped the program first."));
+    if (!count) frag.append(el("p", { class: "nothing" }, facts.outcome.kind === "error"
+      ? "Nothing was sent. Kedi stopped the program first."
+      : "Nothing was sent: no statement needed the model."));
+    if (facts.max_in_flight !== undefined && facts.max_in_flight !== null) {
+      frag.append(el("p", { class: "inflight" }, `At most ${facts.max_in_flight} ${facts.max_in_flight === 1 ? "request was" : "requests were"} in flight at once. Requests sent together are shown in a fixed order.`));
+    }
     facts.requests.forEach((request, i) => frag.append(renderRequest(request, i)));
     if (facts.stdout) frag.append(el("div", { class: "outcome" }, el("p", { class: "kind" }, "Printed"), el("pre", {}, facts.stdout.trimEnd())));
     const outcome = facts.outcome;
@@ -152,7 +179,7 @@
   // ------------------------------------------------------------------ the program pane
 
   function renderProgram(lab, variant, onSpot, pick) {
-    const pre = el("div", { class: "code", role: "group", "aria-label": variant ? `Program with the change: ${variant.label.replace(/`/g, "")}` : "Base program" });
+    const pre = el("div", { class: "code", role: "group", "aria-label": variant ? `Program with the change: ${plain(variant.label)}` : "Base program" });
     const lines = variant ? variant.lines : lab.lines;
     const spots = new Map();
     if (!variant) for (const v of lab.variants) {
@@ -209,7 +236,7 @@
     const live = el("div", { class: "sr-only", "aria-live": "polite" });
     const section = el("section", { class: "lab", id: `lab-${lab.id}`, "aria-labelledby": `title-${lab.id}` });
     section.append(el("div", { class: "lab-head" },
-      el("h2", { id: `title-${lab.id}` }, el("span", { class: "lab-id" }, `Lab ${lab.id}`), el("span", { html: lab.title.replace(/`([^`]+)`/g, "<code>$1</code>") })),
+      el("h2", { id: `title-${lab.id}` }, el("span", { class: "lab-id" }, `Lab ${lab.id}`), el("span", { html: lab.title })),
       el("div", { class: "lab-intro", html: lab.intro })));
 
     const predict = el("div", { class: "predict" });
@@ -228,7 +255,12 @@
     if (lab.takeaway) section.append(el("div", { class: "takeaway", html: lab.takeaway }));
 
     function showProgram(pick) {
-      programBox.replaceChildren(renderProgram(lab, current, state.revealed && !current ? spotChosen : null, pick));
+      const warnings = (current ? current.facts : lab.facts).warnings || [];
+      programBox.replaceChildren(
+        renderProgram(lab, current && !current.model_only ? current : null, state.revealed && !current ? spotChosen : null, pick),
+        current && current.model_only ? el("p", { class: "same-program" }, "The program is the same; only the model's answers change.") : null,
+        ...warnings.map((warning) => el("p", { class: "warning" },
+          el("strong", {}, `Kedi's editor warns, line ${warning.line}`), ` (${warning.code}): `, warning.message)));
     }
 
     function showWire(animate) {
@@ -254,7 +286,7 @@
         ...lab.variants.map((variant) => el("button", {
           class: "chip", type: "button", "data-id": variant.id, "aria-pressed": current && current.id === variant.id ? "true" : "false",
           disabled: !state.revealed, onclick: () => choose(variant),
-        }, el("span", { html: variant.label.replace(/`([^`]+)`/g, "<code>$1</code>") }),
+        }, el("span", { html: variant.label }),
         state.guesses[variant.id] ? el("span", { class: "seen", "aria-label": "seen" }, "✓") : null)));
     }
 
@@ -286,7 +318,7 @@
       const actual = variant.guess;
       const parts = [];
       if (said && said !== "skipped") {
-        const right = said === actual;
+        const right = said === actual || (variant.also || []).includes(said);
         parts.push(el("p", { class: right ? "verdict right" : "verdict wrong" },
           right ? `You said: ${GUESS_TEXT[said].toLowerCase()}. Right.` : `You said: ${GUESS_TEXT[said].toLowerCase()}. It was: ${GUESS_TEXT[actual].toLowerCase()}.`));
       } else {
@@ -294,7 +326,7 @@
       }
       parts.push(el("div", { class: "explain", html: `<p>${variant.explain}</p>` }));
       note.replaceChildren(el("div", { class: "change-note" }, ...parts));
-      live.textContent = `Changed: ${variant.label.replace(/`/g, "")}. ${GUESS_TEXT[actual]}.`;
+      live.textContent = `Changed: ${plain(variant.label)}. ${GUESS_TEXT[actual]}.`;
       if (fresh) renderChips();
     }
 
@@ -327,9 +359,9 @@
       const label = (id) => p.items.find((item) => item.id === id).label;
       const draw = () => {
         pickControl.replaceChildren(...order.map((id, i) => el("li", {},
-          el("span", {}, `${i + 1}. ${label(id)}`),
-          el("button", { class: "btn small", type: "button", "aria-label": `Move ${label(id)} up`, disabled: i === 0 || state.revealed, onclick: () => { [order[i - 1], order[i]] = [order[i], order[i - 1]]; draw(); setPicked(order.slice()); } }, "↑"),
-          el("button", { class: "btn small", type: "button", "aria-label": `Move ${label(id)} down`, disabled: i === order.length - 1 || state.revealed, onclick: () => { [order[i + 1], order[i]] = [order[i], order[i + 1]]; draw(); setPicked(order.slice()); } }, "↓"))));
+          el("span", {}, `${i + 1}. `, el("span", { html: label(id) })),
+          el("button", { class: "btn small", type: "button", "aria-label": `Move ${plain(label(id))} up`, disabled: i === 0 || state.revealed, onclick: () => { [order[i - 1], order[i]] = [order[i], order[i - 1]]; draw(); setPicked(order.slice()); } }, "↑"),
+          el("button", { class: "btn small", type: "button", "aria-label": `Move ${plain(label(id))} down`, disabled: i === order.length - 1 || state.revealed, onclick: () => { [order[i + 1], order[i]] = [order[i], order[i + 1]]; draw(); setPicked(order.slice()); } }, "↓"))));
       };
       pickControl = el("ol", { class: "order-list", "aria-label": "Put these in order" });
       draw();
@@ -345,7 +377,7 @@
 
     function answerText() {
       if (p.kind === "choice") return `${LETTERS[p.answer]}`;
-      if (p.kind === "order") return p.answer.map((id) => p.items.find((item) => item.id === id).label).join(", then ");
+      if (p.kind === "order") return p.answer.map((id) => plain(p.items.find((item) => item.id === id).label)).join(", then ");
       if (p.kind === "line") return `line ${p.answer}`;
       return String(p.answer);
     }
@@ -421,13 +453,13 @@
         else if (i === pick) b.classList.add("is-wrong");
       });
       verdict.replaceChildren(el("p", { class: pick === spec.answer ? "verdict right" : "verdict wrong" },
-        pick === spec.answer ? "Right." : `Not quite: it was "${spec.choices[spec.answer].replace(/`/g, "")}".`),
+        pick === spec.answer ? "Right." : `Not quite: it was "${plain(spec.choices[spec.answer])}".`),
         spec.explain ? el("div", { class: "explain", html: `<p>${spec.explain}</p>` }) : null);
     };
     spec.choices.forEach((choice, i) => list.append(el("li", {}, el("button", {
       class: "choice", type: "button", "data-i": i,
       onclick: () => { state.picked = i; store.save(key, state); show(i); },
-    }, el("span", { class: "key" }, LETTERS[i]), el("span", { html: choice.replace(/`([^`]+)`/g, "<code>$1</code>") })))));
+    }, el("span", { class: "key" }, LETTERS[i]), el("span", { html: choice })))));
     if (state.picked !== undefined) show(state.picked);
     return section;
   }

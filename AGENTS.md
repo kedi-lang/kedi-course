@@ -78,7 +78,9 @@ assert:                        # facts the base run must have; the build fails o
 variants:                      # 2 to 5, each exactly ONE change to the base
   - id: retry
     label: Add `> retries: 1`      # what the change is, as the reader would say it
-    edits:                          # exact substring replacements, applied to the base
+    edits:                          # exact substring replacements, applied to the base;
+                                    # the line where the first `find` begins is the one the
+                                    # reader clicks, so anchor it on the line the change is about
       - find: "> model: openai/gpt-6-luna\n"
         replace: "> model: openai/gpt-6-luna\n> retries: 1\n"
     answers: [three, 3]             # optional; defaults to the lab's answers

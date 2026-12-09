@@ -1,0 +1,84 @@
+id: L2.2
+title: References and IDs
+intro: |
+  `<<name>>` passes a value *by reference*: Kedi attaches the value itself to the request
+  instead of writing it into the sentence. This prompt makes three references, two of them
+  to the same image loaded from `cat.png`.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > import: media
+  [spec] = Wanted: an orange cat with green eyes.
+  [cat1: Image] = `image("cat.png")`
+  >> Does <<cat1>> match the description in <<spec>>? Compare <<cat1>> carefully. [ok: bool]
+  = `ok`
+answers:
+  - true
+predict:
+  kind: number
+  question: How many attachments does the model receive with this request?
+  of: 'user(0).count("<image ") + user(0).count("<document ")'
+  explain: |
+    Two: the image once, and the spec as a text document. Every mention writes only the ID
+    into the sentence (`Does cat1 match the description in spec? Compare cat1 carefully.`), and
+    the content is attached once per prompt, however often you mention it. The file name
+    `cat.png` never reaches the model; the ID is the binding's name.
+assert:
+  - "requests == 1"
+  - 'user(0).startswith("<attachments>\n<image id=\"cat1\" type=\"image/png\">")'
+  - '"<document id=\"spec\" type=\"text/plain\">\nWanted: an orange cat with green eyes.\n</document>" in user(0)'
+  - '"Does cat1 match the description in spec? Compare cat1 carefully. [ok]" in user(0)'
+  - 'user(0).count("<image ") == 1'
+  - '"cat.png" not in user(0)'
+variants:
+  - id: text-form
+    label: Make the first mention of `cat1` a substitution
+    edits:
+      - find: "Does <<cat1>> match"
+        replace: "Does <cat1> match"
+    explain: |
+      Nothing is sent. `<...>` always writes text, and an image has no text form, so Kedi stops
+      with a type error that names the value and points you to `<<cat1>>`.
+    assert:
+      - "requests == 0"
+      - "error_type == 'TypeError'"
+      - "error.startswith('<cat1> renders text')"
+  - id: spec-text
+    label: Make `spec` a substitution instead of a reference
+    edits:
+      - find: "in <<spec>>?"
+        replace: "in <spec>?"
+    explain: |
+      Now the spec is text in the sentence, so only the image is attached. The sentence was
+      written to name an attachment, and it shows: `the description in Wanted: an orange cat
+      with green eyes.?` For a short string, `<x>` or `<<x>>` is your choice.
+    assert:
+      - 'user(0).count("<document ") == 0'
+      - '"the description in Wanted: an orange cat with green eyes.? Compare cat1" in user(0)'
+  - id: same-file
+    label: Load `cat.png` again as `cat2` for the second mention
+    edits:
+      - find: "[cat1: Image] = `image(\"cat.png\")`\n"
+        replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat.png\")`\n"
+      - find: "Compare <<cat1>> carefully"
+        replace: "Compare <<cat2>> carefully"
+    explain: |
+      The request does not change at all. Kedi attaches the same content once, and every
+      mention of it shows the first ID, so the text still says `Compare cat1 carefully`.
+    assert:
+      - 'user(0).count("<image ") == 1'
+      - '"Compare cat1 carefully" in user(0)'
+  - id: other-file
+    label: Load `cat2.png` as `cat2` for the second mention
+    edits:
+      - find: "[cat1: Image] = `image(\"cat.png\")`\n"
+        replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat2.png\")`\n"
+      - find: "Compare <<cat1>> carefully"
+        replace: "Compare <<cat2>> carefully"
+    explain: |
+      Different content gets its own attachment under its own ID: two images, and the text
+      says `Compare cat2 carefully`.
+    assert:
+      - 'user(0).count("<image ") == 2'
+      - '"Compare cat2 carefully" in user(0)'
+takeaway: '`<<x>>` attaches the value once per prompt and writes its ID; the file name never reaches the model.'

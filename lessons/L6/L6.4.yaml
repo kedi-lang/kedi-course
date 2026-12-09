@@ -1,0 +1,73 @@
+id: L6.4
+title: When a tool fails
+intro: |
+  `find` raises `LookupError` for an order it does not know. The scripted agent asks for
+  `ord_1` first, then for `ord_2`, then reports a status. The body prints a line on every
+  attempt.
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  @find(order_id: str) -> str:
+    > tool:
+      risk: read_only
+    ```
+    print(f"find {order_id}")
+    if order_id != "ord_2":
+        raise LookupError(f"no order {order_id}; known: ord_2")
+    ```
+    = found <order_id>
+  > use: find
+  >> Find order ord_1 and report [status].
+  = <status>
+answers:
+  - {tool: find, args: {order_id: ord_1}}
+  - {tool: find, args: {order_id: ord_2}}
+  - {status: "There is no ord_1; ord_2 was found."}
+predict:
+  kind: number
+  question: How many requests reach the model?
+  of: "requests"
+  explain: |
+    Three. The failure goes back to the model as the call's result: `Tool find failed:
+    LookupError: no order ord_1; known: ord_2. Correct the arguments if they caused this, or
+    continue without this result.` The model corrects its argument in request 2, and request 3
+    carries both results. Kedi sends back a `ValueError`, `LookupError` or `OSError` because
+    better arguments can fix those.
+assert:
+  - "requests == 3"
+  - "stdout == 'find ord_1\\nfind ord_2\\n'"
+  - "any(m['role'] == 'tool' and m['text'].startswith('Tool find failed: LookupError: no order ord_1; known: ord_2.') for m in messages(1))"
+  - "any(m['role'] == 'tool' and m['text'] == 'found ord_2' for m in messages(2))"
+variants:
+  - id: type-error
+    label: "Raise `TypeError` instead"
+    edits:
+      - find: "raise LookupError"
+        replace: "raise TypeError"
+    explain: |
+      The run ends at the first call. Kedi sends back only the failures that better arguments can
+      fix; any other exception, such as `TypeError`, points at a bug in the program, so Kedi
+      stops the run instead of letting the model work around it.
+    assert: ["not ok", "error_type == 'KediTypeExecutionError'", "stdout == 'find ord_1\\n'"]
+  - id: retries
+    label: "Add `retries: 2` to `> tool:`"
+    edits:
+      - find: "    risk: read_only\n"
+        replace: "    risk: read_only\n    retries: 2\n"
+    explain: |
+      Still three requests, but `find ord_1` prints three times. Tool retries run the body again
+      inside one call, and the model sees only the last attempt's failure.
+    assert: ["requests == 3", "stdout == 'find ord_1\\nfind ord_1\\nfind ord_1\\nfind ord_2\\n'"]
+  - id: direct
+    label: "Run it in direct mode (`> adapter: pydantic`)"
+    edits:
+      - find: "> agent: pydantic"
+        replace: "> adapter: pydantic"
+    answers:
+      - {status: Order ord_1 is on its way., kedi_tool_calls: [{tool: find, args: {order_id: ord_1}}]}
+    explain: |
+      The statement fails. In direct mode the call runs after the model's only answer, so there
+      is no one to send the failure to: a failing call fails the statement and binds nothing.
+    assert: ["not ok", "'LookupError' in error", "stdout == 'find ord_1\\n'"]
+takeaway: A failure that better arguments can fix goes back to the agent as the call's result. Any other failure, and any failure in direct mode, stops the statement.
+optional: true

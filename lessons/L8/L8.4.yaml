@@ -1,0 +1,87 @@
+id: L8.4
+title: Too big to send
+optional: true
+intro: |
+  Before each request, Kedi estimates its size and compares it with the model's context window.
+  By default it assumes a window of 200,000 tokens; `context_limit` in `> settings:` sets the
+  window the model really has. This program says 32,768 and puts an 11,400-character report
+  into its prompt.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > settings:
+      context_limit: 32768
+  [report: str] = `"All checks passed. " * 600`
+  >> Summarize the report as [summary: str]. Report: <report>
+  = <summary>
+answers:
+  - {summary: Every check passed.}
+predict:
+  kind: line
+  question: This program sends nothing. Which line stops it?
+  explain: |
+    Line 6, the template. Kedi builds its request, estimates it at 14,566 tokens and refuses to
+    send it: for a 32,768-token window the ceiling is 11,468, which is 85% of the window minus
+    16,384 tokens kept for the answer. The estimate counts one token per byte, three to four
+    times the real count for English text, so it errs toward refusing. The check runs before
+    every request, so a program fails at the line whose request is too big, and the error
+    names the setting to change.
+assert:
+  - "requests == 0"
+  - "error_type == 'ModelRequestBudgetError'"
+  - "error_line == 6"
+  - "error.startswith('estimated model request is 14566 tokens, exceeding the safe context ceiling of 11468 tokens for a 32768-token context window')"
+  - "'set context_limit in > settings:' in error"
+variants:
+  - id: shorter
+    label: Repeat the sentence 100 times instead of 600
+    edits:
+      - find: "* 600"
+        replace: "* 100"
+    explain: |
+      The report is now 1,900 characters, the estimate fits under the ceiling, and the request
+      goes out with the whole report in it.
+    assert:
+      - "requests == 1"
+      - "user(0).count('All checks passed.') == 100"
+      - "ok"
+  - id: default
+    label: "Remove the `> settings:` block"
+    edits:
+      - find: "> settings:\n    context_limit: 32768\n"
+        replace: ""
+    explain: |
+      Sent. Without the setting Kedi assumes a 200,000-token window, and the same request fits
+      easily. The setting changes only Kedi's check, not the provider's own limit, so set it to
+      the window your model really has.
+    assert:
+      - "requests == 1"
+      - "user(0).count('All checks passed.') == 600"
+      - "ok"
+  - id: reference
+    label: "Reference the report with `<<report>>`"
+    edits:
+      - find: "Report: <report>"
+        replace: "Report: <<report>>"
+    explain: |
+      Still refused, and the estimate grows a little, to 14,625 tokens. A reference moves the
+      report out of the sentence into an attachment, but the attachment travels in the same
+      request, and Kedi counts all of it.
+    assert:
+      - "requests == 0"
+      - "error.startswith('estimated model request is 14625 tokens')"
+  - id: agent
+    label: "Run it as an agent (`> agent: pydantic`)"
+    edits:
+      - find: "> adapter: pydantic"
+        replace: "> agent: pydantic"
+    explain: |
+      Still refused, with a larger estimate: 19,698 tokens. An agent's request also carries its
+      instruction part and the definitions of its artifact tools, and they count like any other
+      text.
+    assert:
+      - "requests == 0"
+      - "error.startswith('estimated model request is 19698 tokens')"
+takeaway: |
+  Kedi checks every request against the context window before sending it, and refuses one
+  that will not fit. `context_limit` tells it the window your model really has.

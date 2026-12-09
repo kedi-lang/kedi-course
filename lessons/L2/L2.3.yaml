@@ -1,0 +1,81 @@
+id: L2.3
+title: Text never turns into a value
+intro: |
+  `[count] = 5` binds the text `5`. The program sends a status prompt and shows the answer,
+  then copies `count` into an `int` and adds one.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [count] = 5
+  >> There are <count> open tickets. Write a one-line status as [status].
+  > show: <status>
+  [n: int] = <count>
+  = `n + 1`
+answers:
+  - {status: Five tickets are open.}
+predict:
+  kind: choice
+  question: What happens when this program runs?
+  choices:
+    - text: It shows the status, then returns `6`.
+      when: "requests == 1 and ok"
+      why: That would need Kedi to turn the text `5` into a number. It never does.
+    - text: "It shows the status, then the `[n: int]` line fails."
+      when: "requests == 1 and stdout != '' and not ok"
+    - text: Nothing is sent and nothing is shown. Kedi refuses the program before it runs.
+      when: "requests == 0 and stdout == '' and error_type == 'KediParseError'"
+  explain: |
+    `<count>` is a substitution, and a substitution is always text. An `int` can never hold
+    text, so Kedi knows from the source alone that line 6 cannot work, and rejects the whole
+    program before line 4 sends its prompt: `The right-hand side is text, which does not match
+    the annotation int`. The editor marks the line as `K-TEXT-INIT`.
+assert:
+  - "requests == 0"
+  - "stdout == ''"
+  - "error_code == 'K-TEXT-INIT'"
+  - "error_line == 6"
+  - "error.startswith('The right-hand side is text, which does not match the annotation int')"
+variants:
+  - id: backtick
+    label: Copy `count` with backticks instead
+    edits:
+      - find: "[n: int] = <count>"
+        replace: "[n: int] = `count`"
+    explain: |
+      Backticks pass the value itself, so the program is accepted: the prompt goes out and the
+      status is shown. But that value is the text `"5"`, and Kedi does not convert it, so line 6
+      fails when it runs: `Annotation type mismatch: got str value`.
+    assert:
+      - "requests == 1"
+      - "stdout == 'Five tickets are open.\\n'"
+      - "error == 'Annotation type mismatch: got str value'"
+  - id: typed-count
+    label: Bind `count` as an `int` with backticks
+    edits:
+      - find: "[count] = 5"
+        replace: "[count: int] = `5`"
+    explain: |
+      The same refusal. `count` now holds the number 5, but `<count>` still renders it as text,
+      and Kedi judges the line by its form, not by what the variable holds.
+    assert: ["error_code == 'K-TEXT-INIT'"]
+  - id: wrapped
+    label: Convert with `int(count)` inside the substitution
+    edits:
+      - find: "[n: int] = <count>"
+        replace: "[n: int] = <`int(count)`>"
+    explain: |
+      Still refused. The Python inside makes the number 5, but the angle brackets around it
+      render that number as text again. A lone `<...>` is a substitution like any other.
+    assert: ["error_code == 'K-TEXT-INIT'"]
+  - id: convert
+    label: Convert with `int(count)` in backticks alone
+    edits:
+      - find: "[n: int] = <count>"
+        replace: "[n: int] = `int(count)`"
+    explain: |
+      Single-backtick Python is the one way to get a value, and here you convert on purpose.
+      The prompt goes out, the status is shown, `n` is 5 and the program returns 6.
+    assert:
+      - "requests == 1"
+      - "value == '6'"
+takeaway: 'A value comes only from single-backtick Python. Kedi never turns text into a number for you, and when it can see from the source that you asked it to, it refuses before sending anything.'

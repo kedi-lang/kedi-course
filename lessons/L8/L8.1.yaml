@@ -1,0 +1,92 @@
+id: L8.1
+title: One request too many
+intro: |
+  `> budget:` caps the work one run may do, and `request_limit` counts requests to the model.
+  This program asks twice, and the second ask needs the first one's answer. The budget allows
+  one request.
+base: |
+  > budget:
+      request_limit: 1
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [summary] << Summarize the test report.
+  [action] << Propose one action for <summary>.
+  = <action>
+answers:
+  - {text: "38 passing tests and 2 failing export tests"}
+  - {text: "Fix the export tests before the release."}
+predict:
+  kind: choice
+  question: How far does this program get?
+  choices:
+    - text: Both asks run, and the program returns the action.
+      when: "requests == 2 and ok"
+    - text: The first ask runs, and the run stops before the second one is sent.
+      when: "requests == 1 and not ok"
+    - text: Nothing is sent. Kedi counts two asks and refuses the program up front.
+      when: "requests == 0"
+      why: Kedi does not count ahead. It checks the budget as each request is about to go out.
+  explain: |
+    The first request goes out. Before the second one, Kedi checks the budget, finds it spent,
+    and stops the run: `Run request budget exhausted (limit 1, consumed 1)`. The check comes
+    before a request leaves, so a budget never lets one request too many through. With a real
+    provider the docs add one condition: a finite `request_limit` needs the provider library's
+    own retries turned off (`max_retries=0`). Kedi cannot count retries it cannot see, so
+    otherwise it rejects the run before the first request.
+assert:
+  - "requests == 1"
+  - "user(0) == 'Summarize the test report.'"
+  - "error == 'Run request budget exhausted (limit 1, consumed 1)'"
+variants:
+  - id: zero
+    label: "Set `request_limit: 0`"
+    edits:
+      - find: "request_limit: 1"
+        replace: "request_limit: 0"
+    explain: |
+      Nothing is sent. A limit of 0 admits no request at all, so the first ask stops the run:
+      `(limit 0, consumed 0)`.
+    assert:
+      - "requests == 0"
+      - "error == 'Run request budget exhausted (limit 0, consumed 0)'"
+  - id: two
+    label: "Raise it to `request_limit: 2`"
+    edits:
+      - find: "request_limit: 1"
+        replace: "request_limit: 2"
+    explain: |
+      In direct mode each ask is one request, so two asks fit a limit of two exactly. The second
+      request reads the first answer, and the program returns the action.
+    assert:
+      - "requests == 2"
+      - "user(1) == 'Propose one action for 38 passing tests and 2 failing export tests.'"
+      - "value == \"'Fix the export tests before the release.'\""
+  - id: below
+    label: "Move `> budget:` below the first ask"
+    edits:
+      - find: "> budget:\n    request_limit: 1\n"
+        replace: ""
+      - find: "[summary] << Summarize the test report.\n"
+        replace: "[summary] << Summarize the test report.\n> budget:\n    request_limit: 1\n"
+    explain: |
+      The same stop. The limit applies from its line on, but it is checked against a count that
+      belongs to the whole run and starts with it. The request above the line is already
+      counted, so when the second ask checks, one of one is spent.
+    assert:
+      - "requests == 1"
+      - "error == 'Run request budget exhausted (limit 1, consumed 1)'"
+  - id: tools
+    label: "Swap it for `tool_attempt_limit: 1`"
+    edits:
+      - find: "request_limit: 1"
+        replace: "tool_attempt_limit: 1"
+    explain: |
+      Both asks run. `tool_attempt_limit` counts tool bodies as they start, and this program
+      calls no tool, so nothing caps its requests. The two limits are counted separately; set
+      either one, or both.
+    assert:
+      - "requests == 2"
+      - "ok"
+takeaway: |
+  A request budget is checked before every request, against everything the run has already
+  sent. When it runs out, the run stops before the next request leaves.

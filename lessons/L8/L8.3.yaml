@@ -1,0 +1,92 @@
+id: L8.3
+title: When the model is down
+intro: |
+  `> fallback:` names a model to try when the primary one fails. In this lab the primary,
+  `openai/gpt-6-luna`, answers every request with HTTP 503: the service is unavailable. The
+  fallback, `openai/gpt-6.1-sol`, answers normally.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > fallback: openai/gpt-6.1-sol
+  >> The capital of Turkey is [capital: str].
+  = <capital>
+answers:
+  - {fail: 503}
+  - {fail: 503}
+  - {fail: 503}
+  - {capital: Ankara}
+predict:
+  kind: number
+  question: How many requests reach a model, counting both models?
+  of: requests
+  explain: |
+    Four: three on the primary, then one on the fallback, which answers `Ankara`. A 503 often
+    passes in a moment, so Kedi first repeats the request on the same model, two more times by
+    default (`request_retries`), and only then moves down the fallback list. Every attempt
+    sends the same request: Kedi does not restart the template to change models. Only failures
+    worth repeating move on; an authentication error (401) ends the run at once.
+assert:
+  - "requests == 4"
+  - "models == ['openai/gpt-6-luna'] * 3 + ['openai/gpt-6.1-sol']"
+  - "user(3) == user(0)"
+  - "system(3) == system(0)"
+  - "value == \"'Ankara'\""
+variants:
+  - id: no-retries
+    label: "Set `request_retries: 0` in `> settings:`"
+    edits:
+      - find: "> model: openai/gpt-6-luna\n"
+        replace: "> model: openai/gpt-6-luna\n> settings:\n    request_retries: 0\n"
+    answers:
+      - {fail: 503}
+      - {capital: Ankara}
+    explain: |
+      Two requests: one on the primary, then straight to the fallback. `request_retries` is how
+      many more times Kedi repeats a failed request on the same model; at 0 the first failure
+      moves on. Retries suit a model that hiccups; a fallback suits one that is down.
+    assert:
+      - "requests == 2"
+      - "models == ['openai/gpt-6-luna', 'openai/gpt-6.1-sol']"
+      - "value == \"'Ankara'\""
+  - id: no-fallback
+    label: "Remove `> fallback:`"
+    edits:
+      - find: "> fallback: openai/gpt-6.1-sol\n"
+        replace: ""
+    explain: |
+      Three requests, all on the primary, and then the 503 becomes the program's error, at the
+      template on line 3. Repeating a request helps a model that recovers; a model that stays
+      down needs somewhere else to send it.
+    assert:
+      - "requests == 3"
+      - "models == ['openai/gpt-6-luna'] * 3"
+      - "not ok"
+      - "error_line == 3"
+  - id: budget
+    label: "Add `> budget:` with `request_limit: 2`"
+    edits:
+      - find: "> adapter: pydantic\n"
+        replace: "> budget:\n    request_limit: 2\n> adapter: pydantic\n"
+    explain: |
+      Two requests, both on the primary, and the run stops: `(limit 2, consumed 2)`. A failed
+      attempt is still a request, so the budget counts each one, and here it runs out before the
+      fallback's turn. Fallback works inside the budget, never around it.
+    assert:
+      - "requests == 2"
+      - "models == ['openai/gpt-6-luna'] * 2"
+      - "error == 'Run request budget exhausted (limit 2, consumed 2)'"
+  - id: retries
+    label: "Add `> retries: 2`"
+    edits:
+      - find: "> model: openai/gpt-6-luna\n"
+        replace: "> model: openai/gpt-6-luna\n> retries: 2\n"
+    explain: |
+      Nothing changes. `> retries:` gives the model another try when its answer does not
+      validate, and a 503 brings no answer at all. Failed requests are the job of
+      `request_retries`, a separate setting under `> settings:`.
+    assert:
+      - "requests == 4"
+      - "value == \"'Ankara'\""
+takeaway: |
+  A failed request is repeated on the same model first, then handed to the fallback. Each
+  attempt is a request, and each one counts against the budget.

@@ -1,0 +1,83 @@
+id: L3.1
+title: The answer does not fit
+intro: |
+  This is the typed ask from L1: `[count: int]` wants a whole number. This time the model
+  answers `three` the first time, and `3` if it is asked again. `three` is text, so it does not
+  fit the schema `{"type": "integer"}`. What does Kedi do with it?
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [count: int] << How many sides has a triangle?
+  = `count`
+answers:
+  - three
+  - 3
+predict:
+  kind: number
+  question: How many requests does this program send to the model?
+  of: requests
+  explain: |
+    One. In direct mode a call is exactly one request, and Kedi adds no hidden retries. The
+    answer does not validate as an `int`, so the statement fails with `DirectRetriesExhausted`.
+    The error quotes the model's answer and the validation error, so you can see what went
+    wrong. The `3` the model would have given is never asked for.
+assert:
+  - "requests == 1"
+  - "error_type == 'DirectRetriesExhausted'"
+  - "error_line == 3"
+  - "'did not validate after 1 attempt' in error"
+  - "'three' in error"
+variants:
+  - id: retry
+    label: "Add `> retries: 1` above the ask"
+    edits:
+      - find: "> model: openai/gpt-6-luna\n"
+        replace: "> model: openai/gpt-6-luna\n> retries: 1\n"
+    explain: |
+      Now Kedi sends the answer back once, with the validation error, and asks again. The second
+      answer, `3`, fits: two requests, and `count` is `3`. Second chances cost requests, so Kedi
+      gives them only when you ask.
+    assert:
+      - "requests == 2"
+      - "value == '3'"
+      - "system(1) == [] and tools(1) == []"
+      - "any(m['role'] == 'correction' and m['text'].startswith('The answer did not validate') for m in messages(1))"
+  - id: agent
+    label: "Run it as an agent (`> agent: pydantic`)"
+    edits:
+      - find: "> adapter: pydantic"
+        replace: "> agent: pydantic"
+    explain: |
+      Also two requests, and `count` is `3`. Pydantic AI's agent loop gives an answer that does
+      not validate one more try by default. The framework writes that correction itself, so the
+      panel does not show it. In agent mode `> retries: n` replaces the framework's default.
+    assert:
+      - "requests == 2"
+      - "value == '3'"
+      - "'artifacts.instructions' in system(0) and len(tools(0)) > 0"
+  - id: text
+    label: "Ask for `str` instead of `int`"
+    edits:
+      - find: "[count: int]"
+        replace: "[count: str]"
+    explain: |
+      A `str` ask is plain text: no schema, and any words fit. One request, and `count` is
+      `'three'`. The type is the contract, so a looser type accepts a looser answer.
+    assert:
+      - "requests == 1"
+      - "schema(0) is None"
+      - "value == \"'three'\""
+  - id: after
+    label: "Put `> retries: 1` after the ask"
+    edits:
+      - find: "How many sides has a triangle?\n"
+        replace: "How many sides has a triangle?\n> retries: 1\n"
+    explain: |
+      The same failure. A directive applies to the calls that come after it in its scope, so this
+      one is too late for the ask above it.
+    assert:
+      - "requests == 1"
+      - "error_type == 'DirectRetriesExhausted'"
+takeaway: |
+  In direct mode an answer that does not fit the type fails the statement after one request.
+  `> retries: n` is how you ask for second chances.

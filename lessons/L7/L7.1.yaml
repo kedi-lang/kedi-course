@@ -1,0 +1,119 @@
+id: L7.1
+title: What does a child see?
+intro: |
+  The coordinator lists the reviewer as its child with `> subagent: reviewer`. The program runs
+  under the coordinator, keeps a note in `secret`, and hands the reviewer one task with
+  `> task`. `> await` waits for the reviewer's result. Which requests go out, and what is in them?
+base: |
+  > profile: reviewer:
+      > agent: pydantic
+      > model: openai/gpt-6-luna
+      > instructions: Review only the supplied change.
+  > profile: coordinator:
+      > agent: pydantic
+      > model: openai/gpt-6-luna
+      > subagent: reviewer
+      > max_agents: 2
+  > use: coordinator
+  [secret] = parent-only note
+  [change] = Add an export endpoint with unit tests but no integration coverage
+  > task [review_job]: reviewer:
+      >> The main issue in <change> is [issue: str].
+      The recommended fix is [recommendation: str].
+  > await [review]: review_job
+  = `review.output.recommendation`
+answers:
+  - task_summary: Found one gap in the tests.
+    final_result: {issue: no integration tests, recommendation: Add an integration test for the export endpoint.}
+predict:
+  kind: choice
+  question: How many requests does this program send, and does the reviewer see `secret`?
+  choices:
+    - text: Two. The coordinator's model hands the task over, then the reviewer answers with `secret` in view.
+      when: "requests == 2"
+      why: "`> task` starts the child itself; the coordinator's model is never asked."
+    - text: One, the reviewer's, and `secret` is not in it.
+      when: "requests == 1 and 'parent-only note' not in user(0) and 'parent-only note' not in system_text(0)"
+    - text: One, the reviewer's, and `secret` comes along with the parent's other variables.
+      when: "requests == 1 and ('parent-only note' in user(0) or 'parent-only note' in system_text(0))"
+      why: Kedi sends a child only what its task prompt names.
+  explain: |
+    One request, and it is the reviewer's. `> task` admits the child directly, so the
+    coordinator's model is never asked: the program has already decided who does the work. The
+    reviewer starts a fresh conversation with its own instructions (`Review only the supplied
+    change.`), the task text with `<change>` filled in, and a schema, Kedi's
+    `KediSubagentResult`: your captures go in `final_result`, beside a short `task_summary` of
+    what the child did. `secret` is a parent variable the prompt never names, so it stays behind.
+assert:
+  - "requests == 1"
+  - "system(0) == ['profile.instructions']"
+  - "system_text(0).startswith('Review only the supplied change.')"
+  - "user(0).startswith('The main issue in Add an export endpoint')"
+  - "'parent-only note' not in user(0)"
+  - "schema(0)['title'] == 'KediSubagentResult'"
+  - "sorted(schema(0)['properties']) == ['final_result', 'task_summary']"
+  - "sorted(schema(0)['properties']['final_result']['properties']) == ['issue', 'recommendation']"
+  - "'send_parent_message' in tools(0)"
+  - "value == \"'Add an integration test for the export endpoint.'\""
+variants:
+  - id: named-secret
+    label: "Name `secret` in the task: `(<secret>)`"
+    edits:
+      - find: ">> The main issue in <change> is"
+        replace: ">> The main issue in <change> (<secret>) is"
+    explain: |
+      Now the reviewer reads `(parent-only note)`. Kedi renders a task's explicit inputs once,
+      when the task starts: what the prompt names goes to the child, and nothing else does.
+    assert: ["requests == 1", "'(parent-only note)' in user(0)"]
+  - id: reference
+    label: "Reference the change with `<<change>>`"
+    edits:
+      - find: "in <change> is"
+        replace: "in <<change>> is"
+    explain: |
+      The change now travels as an attachment on the child's first request,
+      `<document id="change" ...>`, and the sentence only names it: `The main issue in change`.
+      A `<<photo>>` of an image goes the same way, as multimodal input; Kedi checks before the
+      child starts that the reviewer's adapter accepts it.
+    assert:
+      - "user(0).startswith('<attachments>')"
+      - "'<document id=\"change\"' in user(0)"
+      - "'The main issue in change is' in user(0)"
+  - id: parent-instructions
+    label: "Give the coordinator `> instructions:`"
+    edits:
+      - find: "> profile: coordinator:\n"
+        replace: "> profile: coordinator:\n    > instructions: Be strict about test coverage.\n"
+    explain: |
+      Nothing changes for the reviewer. Instructions belong to a profile, and the child runs
+      under its own profile, not its parent's. The coordinator's instructions would reach only
+      requests the coordinator's model makes, and this program makes none.
+    assert: ["requests == 1", "'test coverage' not in system_text(0)"]
+  - id: no-captures
+    label: Ask the reviewer for plain text
+    edits:
+      - find: "    >> The main issue in <change> is [issue: str].\n    The recommended fix is [recommendation: str].\n"
+        replace: "    >> Name the main issue in <change> and one fix.\n"
+      - find: "= `review.output.recommendation`"
+        replace: "= `(review.output, review.task_summary)`"
+    answers:
+      - {text: "No integration tests. Add one for the export endpoint."}
+    explain: |
+      With no captures there is nothing to validate, so Kedi sends no schema: the child answers
+      in text, `output` is `None`, and the reply is in `task_summary`.
+    assert:
+      - "schema(0) is None"
+      - "value == \"(None, 'No integration tests. Add one for the export endpoint.')\""
+  - id: not-listed
+    label: "Remove `> subagent: reviewer` from the coordinator"
+    edits:
+      - find: "    > subagent: reviewer\n"
+        replace: ""
+    explain: |
+      A parent may start only the children named in its own body. Kedi refuses the `> task`
+      before the reviewer sends anything: `Subagent profile 'reviewer' is not allowed in the
+      current profile`.
+    assert:
+      - "requests == 0"
+      - "error == \"Subagent profile 'reviewer' is not allowed in the current profile\""
+takeaway: A child sees its own profile and what its task prompt names. The parent's variables, instructions and conversation stay with the parent.

@@ -1,0 +1,82 @@
+id: L5.1
+title: Building the system text
+intro: |
+  Kedi writes the system text of a request from parts. In agent mode this program sends three:
+  your `> instructions:` and two of Kedi's own. One is the artifact contract, for the tools an
+  agent uses to read large results; the other is the template contract. In what order?
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  > instructions: Answer as a careful geographer.
+  >> The capital of France is [city].
+  = <city>
+answers:
+  - {city: Paris}
+predict:
+  kind: order
+  question: Put the three instruction parts in the order Kedi sends them.
+  of: "system(0)"
+  labels:
+    template.instructions: Kedi's template instructions
+    profile.instructions: Your instructions
+    artifacts.instructions: Kedi's artifact instructions
+  explain: |
+    First the template's contract, then your instructions after `</TemplateInstructions>`, then
+    the artifact contract. Every part Kedi can send has a fixed place in this order, and no
+    part's text changes from one call to the next with the same profile and tools, so a
+    provider can cache the system text.
+assert:
+  - "system(0) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']"
+  - "'Answer as a careful geographer.' in system_text(0)"
+  - "'<ArtifactInstructions>' in system_text(0)"
+  - "tools(0) == ['read_artifact', 'search_artifacts', 'release_artifact', 'run_artifact_code']"
+variants:
+  - id: direct
+    label: "Run it in direct mode (`> adapter: pydantic`)"
+    edits:
+      - find: "> agent: pydantic"
+        replace: "> adapter: pydantic"
+    explain: |
+      Direct mode is one request and one answer, with no loop in which the model could open an
+      artifact, so Kedi leaves the artifact contract and its four tools out. Your instructions
+      keep their place after the template's.
+    assert: ["system(0) == ['template.instructions', 'profile.instructions']", "tools(0) == []"]
+  - id: no-artifacts
+    label: Turn artifacts off
+    edits:
+      - find: "> agent: pydantic\n"
+        replace: "> agent: pydantic\n> artifacts:\n    enabled: false\n"
+    explain: |
+      The artifact part and the four artifact tools go, and this request now reads exactly like
+      the direct one. The call still runs as an agent: an answer that does not fit goes back to
+      the model once, where direct mode would stop. Kedi attaches the artifact contract whether
+      or not any value is ever large, so a profile that never meets a large result can save
+      the tokens this way.
+    assert: ["system(0) == ['template.instructions', 'profile.instructions']", "tools(0) == []"]
+  - id: tool
+    label: Offer a tool with `> use:`
+    edits:
+      - find: ">> The capital"
+        replace: "> use: lookup\n>> The capital"
+      - find: "> agent: pydantic\n"
+        replace: "```\ndef lookup(city: str) -> str:\n    \"\"\"Look up facts about a city.\"\"\"\n    return 'Paris is the capital of France.'\n```\n> agent: pydantic\n"
+    explain: |
+      An agent that may call your tools also gets Kedi's tool-call instructions
+      (`<ToolCallInstructions>`): use supplied facts, do not invent tool results. They go after
+      your instructions and before the artifact contract, and `lookup` joins the four artifact
+      tools.
+    assert:
+      - "system(0) == ['template.instructions', 'profile.instructions', 'grounding.instructions', 'artifacts.instructions']"
+      - "'<ToolCallInstructions>' in system_text(0)"
+      - "'lookup' in tools(0) and len(tools(0)) == 5"
+  - id: profile
+    label: Move the instructions into a profile
+    edits:
+      - find: "> instructions: Answer as a careful geographer.\n"
+        replace: "> profile: geographer:\n    > instructions: Answer as a careful geographer.\n> use: geographer\n"
+    explain: |
+      A profile is a named bundle of directives, and `> use:` applies them where it stands. The
+      active instructions are the same text either way, so the request is the same:
+      `profile.instructions` is the part for the instructions in force, whoever set them.
+    assert: ["system(0) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']"]
+takeaway: Kedi builds the system text in a fixed order, the template's contract first and yours next; the mode, the tools and the artifact setting decide which of its own parts follow.
