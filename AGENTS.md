@@ -83,7 +83,9 @@ variants:                      # 2 to 5, each exactly ONE change to the base
                                     # reader clicks, so anchor it on the line the change is about
       - find: "> model: openai/gpt-6-luna\n"
         replace: "> model: openai/gpt-6-luna\n> retries: 1\n"
-    answers: [three, 3]             # optional; defaults to the lab's answers
+    answers: [three, 3]             # optional; defaults to the lab's answers. A variant with
+                                    # answers and no edits changes only what the model does
+                                    # ("what if the provider answers 401?"); the page says so
     explain: Inline markdown shown after the reader sees the change.
     assert: ["requests == 2", "value == '3'"]
 takeaway: One sentence, the lab's point.
@@ -106,8 +108,10 @@ One entry per model request, in order:
 - a scalar or list is a typed answer (`3`, `three`, `[a, b]`);
 - a mapping of field names is a template's or record's answer (`{director: ..., year: 2001}`);
 - `{text: "..."}` is a plain text answer;
-- `{tool: lookup, args: {city: Paris}}` calls one of the program's tools (agent mode);
-- `{fail: 503}` fails that request with an HTTP status (fallbacks, retries).
+- `{tool: lookup, args: {city: Paris}}` calls one of the program's tools (agent mode); add
+  `text: "..."` to say something before the call (`Stream[Commentary]`);
+- `{fail: 503}` fails that request with an HTTP status (fallbacks, retries);
+  `{fail: 503, after: "Once "}` on a streamed request sends that text first, then fails.
 
 A request past the script gets a schema-valid synthetic answer, and the page says so. Script
 every request a lab shows.
@@ -130,11 +134,29 @@ How answers meet requests:
 
 ### Facts available to `when`, `of` and `assert`
 `requests` (count at the model), `renders`, `ok`, `value` (repr string), `error` (message),
-`error_type`, `error_line`, `error_code`, `stdout`, `models` (the model id of each request),
-`max_in_flight` (labs with `parallel: true` only), and per request `i`:
-`user(i)` (last user message text), `messages(i)`, `system(i)` (instruction part ids),
-`system_text(i)`, `schema(i)` (dict or None), `schema_text(i)`, `tools(i)` (tool names).
-Plus `len`, `any`, `all`, `sorted`.
+`error_type` (as the reader's terminal shows it: `KediParseError`, `TypeError` for an inline
+Python error, ...), `error_line` (the program line), `error_code`, `stdout`, `models` (the model
+id of each request), `warnings` (codes of Kedi's editor warnings for the program, e.g.
+`K-DIRECT-TOOL-RESULT`; the page shows them under the program), `max_in_flight` (labs with
+`parallel: true` only), `users()` (every user message text, all requests, in order), and per
+request `i`: `user(i)` (last user message text), `messages(i)` (role, text; roles are user,
+model, tool call, tool, correction), `system(i)` (instruction part ids), `system_text(i)`,
+`schema(i)` (Kedi's answer schema, dict or None), `schema_text(i)`, `answer_schema(i)` /
+`answer_schema_text(i)` (the answer's schema as the model receives it, only when Kedi adds
+fields to it, such as `kedi_tool_calls` for a direct-mode `> use:` tool; else None),
+`tools(i)` (tool names), `tool_text(i, name)` (its description), `tool_schema(i, name)` (its
+parameters). Plus `len`, `any`, `all`, `sorted`, `range`, `list`, `set`, `str`, `min`, `max`;
+comprehensions see every fact.
+
+What the build does for you:
+- Each request is shown with the render it was sent for (matched by its user text), so
+  concurrent statements and a parent's turn after a child show the right instructions.
+- Random ids (subagent run ids, task handles) become `id-1`, `id-2`, so labs that show them
+  stay deterministic.
+- A program still running after 30 s fails the lab with a clear error (a session loop nobody
+  closes, for example).
+- Labels, titles, choice texts and order labels are inline markdown, escaped: quote `<x>` and
+  `<<x>>` freely inside backticks; use double backticks for code that contains a backtick.
 
 ## Rules (each one comes from a probe; see research/BRIEF.md §4.1)
 1. **Name the mode in every program**: `> adapter: pydantic` (direct) or `> agent: pydantic`.
