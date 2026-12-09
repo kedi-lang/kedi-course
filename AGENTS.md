@@ -110,9 +110,26 @@ One entry per model request, in order:
 A request past the script gets a schema-valid synthetic answer, and the page says so. Script
 every request a lab shows.
 
+How answers meet requests:
+- Programs run statement by statement (Kedi's sequential engine), so requests arrive in reading
+  order and every build is identical. Each request takes the **first unused answer that fits
+  it**: a field mapping fits only a request whose answer has those fields; anything else fits
+  any request.
+- A lab about concurrency sets `parallel: true`: the program then runs as `kedi FILE` runs it,
+  independent statements at once; the fact `max_in_flight` says how many requests overlapped.
+  Requests are shown in a fixed order, so never assert on which one came first.
+- A streamed request (`Stream[str]`, `Stream[Report]`, ...) gets the same scripted answer in
+  pieces: text word by word, a structured answer as fragments of its JSON.
+- `{fail: 503}` is one failed request. Kedi retries a 503 twice on the same model by default
+  (`request_retries`), then moves to `> fallback:`; script one `{fail: ...}` per request that
+  should fail (e.g. three fails, then the fallback's answer). A 401 is not retried.
+- Files a program reads (`image("cat.png")`, documents) sit next to the lab's YAML in the lesson
+  directory; programs run there. Keep them tiny (an image of a few hundred bytes).
+
 ### Facts available to `when`, `of` and `assert`
 `requests` (count at the model), `renders`, `ok`, `value` (repr string), `error` (message),
-`error_type`, `error_line`, `error_code`, `stdout`, `models`, and per request `i`:
+`error_type`, `error_line`, `error_code`, `stdout`, `models` (the model id of each request),
+`max_in_flight` (labs with `parallel: true` only), and per request `i`:
 `user(i)` (last user message text), `messages(i)`, `system(i)` (instruction part ids),
 `system_text(i)`, `schema(i)` (dict or None), `schema_text(i)`, `tools(i)` (tool names).
 Plus `len`, `any`, `all`, `sorted`.

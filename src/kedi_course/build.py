@@ -125,6 +125,7 @@ class Facts:
             "schema_text": lambda i=0: json.dumps(request(i)["schema"]),
             "tools": lambda i=0: [tool["name"] for tool in request(i)["tools"]],
             "models": [request["model"] for request in requests],
+            "max_in_flight": data.get("max_in_flight"),
             "len": len,
             "any": any,
             "all": all,
@@ -206,12 +207,14 @@ def build_lab(path: Path) -> dict[str, Any]:
     where = str(path.relative_to(ROOT))
     _check_keys(
         raw,
-        {"id", "title", "intro", "base", "answers", "predict", "variants", "assert", "takeaway", "optional"},
+        {"id", "title", "intro", "base", "answers", "predict", "variants", "assert", "takeaway", "optional", "parallel"},
         {"id", "title", "base", "predict", "variants"},
         where,
     )
     base_source = raw["base"].rstrip("\n") + "\n"
-    base = Facts(run(base_source, raw.get("answers")))
+    parallel = bool(raw.get("parallel"))
+    cwd = str(path.parent)  # A lab's files (images, documents) sit next to it.
+    base = Facts(run(base_source, raw.get("answers"), parallel=parallel, cwd=cwd))
     for expression in raw.get("assert") or []:
         if not base.eval(expression, f"{where} assert"):
             raise LabError(f"{where}: assertion failed on the base program: {expression}")
@@ -229,7 +232,7 @@ def build_lab(path: Path) -> dict[str, Any]:
             raise LabError(f"{vwhere}: duplicate id")
         seen_ids.add(entry["id"])
         source = _apply(base_source, entry["edits"], vwhere)
-        facts = Facts(run(source, entry.get("answers", raw.get("answers"))))
+        facts = Facts(run(source, entry.get("answers", raw.get("answers")), parallel=parallel, cwd=cwd))
         for expression in entry.get("assert") or []:
             if not facts.eval(expression, f"{vwhere} assert"):
                 raise LabError(f"{vwhere}: assertion failed: {expression}")

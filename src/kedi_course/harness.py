@@ -35,7 +35,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from kedi.agent_adapter.model_resolution import pydantic_model_resolution
 
@@ -49,6 +49,8 @@ class _Recording:
     events: list[tuple[str, Any]] = field(default_factory=list)  # ("render", r) / ("call", c)
     lock: threading.Lock = field(default_factory=threading.Lock)
     synthetic: bool = False
+    in_flight: int = 0
+    max_in_flight: int = 0
 
 
 def _display_model(name: str) -> str:
@@ -182,20 +184,77 @@ def _error(exc: BaseException) -> dict[str, Any]:
     return {"type": kind, "message": message, "line": lines[-1] if lines else None}
 
 
-def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None) -> dict[str, Any]:
-    """Run ``source`` with the scripted ``answers`` and return what happened, as JSON-ready data."""
+def _fits(spec: Any, info: AgentInfo) -> bool:
+    """Whether a scripted answer suits a request: a mapping of fields suits a request whose
+    answer has those fields; anything else suits any request."""
+
+    if not isinstance(spec, dict) or not spec or set(spec) & {"text", "tool", "fail"}:
+        return True
+    if not info.output_tools:
+        return False
+    return set(spec) <= set(info.output_tools[0].parameters_json_schema.get("properties", {}))
+
+
+def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None,
+        parallel: bool = False) -> dict[str, Any]:
+    """Run ``source`` with the scripted ``answers`` and return what happened, as JSON-ready data.
+
+    Programs run statement by statement, so requests arrive in reading order and every build
+    is the same. ``parallel`` runs them as ``kedi FILE`` does, with independent statements at
+    once: each request then takes the first unused answer that suits it, and the facts record
+    how many requests were in flight together."""
+
+    import time
+
+    from kedi.engine import SequentialEngine
 
     recording = _Recording()
-    script = list(answers or [])
+    unused = list(answers or [])
 
     def resolver(name: str) -> FunctionModel:
-        def respond(messages: list[Any], info: AgentInfo) -> ModelResponse:
+        def take(messages: list[Any], info: AgentInfo) -> Any:
             with recording.lock:
-                index = sum(1 for kind, _ in recording.events if kind == "call")
                 recording.events.append(("call", (name, list(messages), info)))
-            return _answer(script[index] if index < len(script) else None, info, recording)
+                spec = next((s for s in unused if _fits(s, info)), None)
+                if spec is not None:
+                    unused.remove(spec)
+                recording.in_flight += 1
+                recording.max_in_flight = max(recording.max_in_flight, recording.in_flight)
+            return spec
 
-        return FunctionModel(respond, model_name=name)
+        def done() -> None:
+            with recording.lock:
+                recording.in_flight -= 1
+
+        def respond(messages: list[Any], info: AgentInfo) -> ModelResponse:
+            spec = take(messages, info)
+            try:
+                if parallel:
+                    time.sleep(0.05)  # Long enough for requests sent together to overlap.
+                return _answer(spec, info, recording)
+            finally:
+                done()
+
+        async def stream(messages: list[Any], info: AgentInfo) -> Any:
+            # A streamed request gets the same scripted answer, in pieces: text word by word,
+            # a structured answer as fragments of its JSON.
+            spec = take(messages, info)
+            try:
+                response = _answer(spec, info, recording)
+                for index, part in enumerate(response.parts):
+                    if isinstance(part, TextPart):
+                        for word in re.findall(r"\S+\s*", part.content) or [part.content]:
+                            yield word
+                    elif isinstance(part, ToolCallPart):
+                        text = part.args if isinstance(part.args, str) else json.dumps(part.args)
+                        size = max(1, len(text) // 4)
+                        for start in range(0, len(text), size):
+                            yield {index: DeltaToolCall(name=part.tool_name if not start else None,
+                                                        json_args=text[start:start + size])}
+            finally:
+                done()
+
+        return FunctionModel(respond, stream_function=stream, model_name=name)
 
     def rendered(request: Any) -> None:
         with recording.lock:
@@ -207,7 +266,9 @@ def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None
     with pydantic_model_resolution(resolver), contextlib.redirect_stdout(stdout):
         try:
             with contextlib.chdir(cwd) if cwd else contextlib.nullcontext():
-                runtime = compile_program(parse_program(source))
+                runtime = compile_program(
+                    parse_program(source), **({} if parallel else {"engine": SequentialEngine()})
+                )
                 with observe_requests(rendered):
                     value = runtime.run_main()
             outcome = {"kind": "value", "value": _show(value)}
@@ -217,7 +278,12 @@ def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None
             if runtime is not None:
                 with contextlib.suppress(Exception):
                     asyncio.run(runtime.aclose())
-    return _facts(recording, outcome, stdout.getvalue())
+    facts = _facts(recording, outcome, stdout.getvalue())
+    if parallel:
+        # Requests sent together arrive in any order: show them in a fixed one.
+        facts["requests"].sort(key=lambda request: json.dumps(request, sort_keys=True))
+        facts["max_in_flight"] = recording.max_in_flight
+    return facts
 
 
 def _show(value: Any) -> str | None:
