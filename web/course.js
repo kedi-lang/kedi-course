@@ -479,6 +479,19 @@
     })), isLong ? toggle(key, opened.has(key) ? "Show only what changed" : "Show the whole value") : null];
   }
 
+  // What each instruction part is, in a few words, beside its id. None of them holds a
+  // template's own sentence: that is always a message.
+  const PARTS = {
+    "template.instructions": "Kedi's rules for filling a template, the same for every template",
+    "profile.instructions": "your instructions",
+    "artifacts.instructions": "Kedi's, for reading large results",
+    "grounding.instructions": "Kedi's, for calling tools",
+    "runtime.claim": "Kedi's, for judging a claim",
+    "skills.instructions": "Kedi's list of the skills on offer",
+    "media_output.instructions": "Kedi's, for answering with media",
+  };
+  const whose = (part) => PARTS[part] || (/^capability:/.test(part) ? "a capability's instructions, yours" : "Kedi's");
+
   // The four parts the model receives, always all four and always in this order.
   function seen(lab, runId, i, req, old, s, partPick) {
     const r = KC.request(req, old);
@@ -501,7 +514,7 @@
       const prior = was.find((x) => x.part === p.part);
       const status = !old ? "" : !prior ? "new" : prior.text !== p.text ? "changed" : "";
       return h("details", foldAt("sys:" + p.part, status === "changed" || (p.text.length <= 1000 && window.innerWidth > 900)),
-        h("summary", {}, h("span", { class: "mono" }, p.part), ", " + (/^(profile\.|capability:)/.test(p.part) ? "yours" : "Kedi's") + ", " + p.text.length.toLocaleString("en") + " characters", status ? h("span", { class: "tag" }, status) : null),
+        h("summary", {}, h("span", { class: "mono" }, p.part), ", " + whose(p.part) + ", " + p.text.length.toLocaleString("en") + " characters", status ? h("span", { class: "tag" }, status) : null),
         h("div", { class: "scroll" }, status === "changed" ? change(prior.text, p.text, key("sys:" + p.part), false) : h("pre", {}, p.text)));
     }).concat(was.filter((x) => !r.system.items.some((p) => p.part === x.part)).map((x) =>
       h("details", { class: "fold gone" }, h("summary", { onclick: (event) => event.preventDefault() }, h("span", { class: "mono" }, x.part), h("span", { class: "sr" }, " no longer sent")))));
@@ -588,14 +601,16 @@
     const label = () => { button.textContent = document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"; };
     button.addEventListener("click", () => { KC.toggleTheme(); label(); });
     label();
-    const last = KC.load("last");
+    // What the reader's browser kept for an older course (other lab numbers) is not theirs any more.
+    const savedFor = (key) => { const saved = KC.load(key); return saved && saved.version === HOME.version ? saved : null; };
+    const last = savedFor("last");
     if (last && document.querySelector('[data-lesson="' + last.lesson + '"]')) {
       const start = document.getElementById("start");
       start.textContent = "Continue lesson " + last.lesson.slice(1);
       start.href = last.lesson + "/index.html#" + last.lab;
     }
     for (const item of document.querySelectorAll("[data-lesson]")) {
-      const labs = Object.entries((KC.load(item.dataset.lesson) || { labs: {} }).labs).filter(([id]) => !id.endsWith(".R")).map(([, lab]) => lab);
+      const labs = Object.entries((savedFor(item.dataset.lesson) || { labs: {} }).labs).filter(([id]) => !id.endsWith(".R")).map(([, lab]) => lab);
       const done = labs.filter((lab) => lab.done).length;
       if (labs.length) item.querySelector(".progress").textContent = done ? done + " of " + item.dataset.labs + " done" : "started";
     }
@@ -684,7 +699,7 @@
       if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, done: s.step === stepsOf(e.lab).length - 1 };
     }
     KC.save(LESSON.id, { version: LESSON.version, current, labs });
-    KC.save("last", { lesson: LESSON.id, lab: current });
+    KC.save("last", { version: LESSON.version, lesson: LESSON.id, lab: current });
   }
 
   function stepsOf(lab) {
@@ -1029,8 +1044,9 @@
             : "One request at a time: each left after the one before had its answer.") : null,
           sw ? h("p", { class: "was" }, !sw.same ? "Base program: " + sw.before : sw.changed.length ? "Same count and result as the base program. Changed: " + sw.changed.join("; ") + "." : "Same as the base program: nothing in the requests changed.") : null),
         h("ol", { class: "run-list", "aria-label": "The run, in order" }, items),
-        h("p", { class: "foot" }, "Computed offline by Kedi " + entry.lesson.kedi + " with a scripted model. This is Kedi's part of each request. "
-          + "A prefix that repeats word for word is what a provider's cache can reuse; whether it does depends on the provider and on the size."
+        h("p", { class: "foot" }, "Computed offline by Kedi " + entry.lesson.kedi + " with a scripted model. Each request is shown as Kedi builds it, your text and Kedi's own. "
+          + "A prefix that repeats word for word is what a provider's cache can reuse; whether it does depends on the provider and on the size. "
+          + "A provider reads the tools and the answer schema before the instructions, so the measure compares them first, though the box lists the instructions first."
           + (facts.requests.some((r) => r.answer && r.answer.fail !== undefined) ? " A failed request shows a typical error body, not a recorded one." : ""))));
     return paneEl;
   }

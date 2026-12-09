@@ -1,84 +1,100 @@
 id: L2.2
-title: References and IDs
+title: The trailing colon
 intro: |
-  `<<name>>` passes a value *by reference*: Kedi attaches the value itself to the request
-  instead of writing it into the sentence. This prompt makes three references, two of them
-  to the same image loaded from `cat.png`.
+  `> if:` picks a branch, and `> else:` runs when its condition does not hold. The condition
+  here is a Python expression in backticks, with a colon after it. Who decides which branch
+  runs?
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  > import: media
-  [spec] = Wanted: an orange cat with green eyes.
-  [cat1: Image] = `image("cat.png")`
-  >> Does <<cat1>> match the description in <<spec>>? Compare <<cat1>> carefully. [ok: bool]
-  = `ok`
+  [city] = Ankara
+  [population: int] = `5_800_000`
+  [minimum: int] = `5_000_000`
+  > if: `population > minimum`:
+    = <city> is a major city.
+  > else:
+    = <city> is a smaller city.
 answers:
   - true
 predict:
-  kind: number
-  question: How many attachments does the model receive with this request?
-  of: 'user(0).count("<image ") + user(0).count("<document ")'
+  kind: choice
+  question: How many requests does this program send to the model?
+  choices:
+    - text: None. Python evaluates the condition.
+      when: "requests == 0"
+    - text: One. The model checks the condition.
+      when: "requests == 1"
+      why: Only a condition without the trailing colon goes to the model.
+    - text: Two. One for the condition, one for the branch that runs.
+      when: "requests == 2"
+      why: "A branch that only returns text (`= ...`) never asks a model anything."
   explain: |
-    Two: the image once, and the spec as a text document. Every mention writes only the ID
-    into the sentence (`Does cat1 match the description in spec? Compare cat1 carefully.`), and
-    the content is attached once per prompt, however often you mention it. The file name
-    `cat.png` never reaches the model; the ID is the binding's name.
+    The colon after the backticks makes the condition deterministic: Python evaluates
+    `population > minimum` once, gets `True`, and only the first branch runs. The condition must
+    be an exact `bool`, and no model is involved, so nothing is sent.
 assert:
-  - "requests == 1"
-  - 'user(0).startswith("<attachments>\n<image id=\"cat1\" type=\"image/png\">")'
-  - '"<document id=\"spec\" type=\"text/plain\">\nWanted: an orange cat with green eyes.\n</document>" in user(0)'
-  - '"Does cat1 match the description in spec? Compare cat1 carefully. [ok]" in user(0)'
-  - 'user(0).count("<image ") == 1'
-  - '"cat.png" not in user(0)'
+  - "requests == 0"
+  - "value == \"'Ankara is a major city.'\""
 variants:
-  - id: text-form
-    label: Write `<cat1>` for the first mention
+  - id: no-colon
+    label: Delete the trailing colon
     edits:
-      - find: "Does <<cat1>> match"
-        replace: "Does <cat1> match"
+      - find: "> if: `population > minimum`:"
+        replace: "> if: `population > minimum`"
     explain: |
-      Nothing is sent. `<...>` always writes text, and an image has no text form, so Kedi stops
-      with a type error that names the value and points you to `<<cat1>>`.
+      Without the colon the condition is a claim for the model, and a claim cannot hold a bare
+      backtick expression: Kedi needs `<...>` around it to know where its value goes in the
+      sentence. Kedi refuses the program before it runs.
+    assert:
+      - "requests == 0"
+      - "error_type == 'KediParseError'"
+      - "error_line == 6"
+  - id: claim
+    label: Swap the colon for `<...>` around the expression
+    edits:
+      - find: "> if: `population > minimum`:"
+        replace: "> if: <`population > minimum`>"
+    explain: |
+      Now the condition is a claim. Kedi fills in its values as it does in a template: Python
+      runs first, so the user message says `Claim: true`. The request is not a template
+      request, though: its only instruction part is Kedi's claim instructions, and its schema
+      asks for a boolean. The branch is the same, but a request was spent on judging the word `true`.
+    assert:
+      - "requests == 1"
+      - "system(0) == ['runtime.claim']"
+      - "user(0) == 'Claim: true'"
+      - "schema(0)['type'] == 'boolean'"
+      - "value == \"'Ankara is a major city.'\""
+  - id: prose
+    label: Write the condition as a sentence
+    edits:
+      - find: "> if: `population > minimum`:"
+        replace: "> if: <city> has more than <`minimum`> residents"
+    explain: |
+      A claim is for what your data cannot decide. The model reads
+      `Claim: Ankara has more than 5000000 residents` (``<`minimum`>`` renders the number) and
+      Kedi's instructions: weigh the current context first, then tools, then what it reliably
+      knows, and return false if the claim is contradicted or unknown. `population` plays no
+      part now.
+    assert:
+      - "requests == 1"
+      - "system(0) == ['runtime.claim']"
+      - "user(0) == 'Claim: Ankara has more than 5000000 residents'"
+      - "'return false if it is contradicted or you do not know' in system_text(0)"
+  - id: not-bool
+    label: Test `population` itself
+    edits:
+      - find: "> if: `population > minimum`:"
+        replace: "> if: `population`:"
+    explain: |
+      Kedi does not apply truthiness to numbers, strings or lists. `5800000` is an `int`, not
+      `True`, so the condition fails when it runs, before either branch and before any request.
+      Write the comparison you mean.
     assert:
       - "requests == 0"
       - "error_type == 'TypeError'"
-      - "error.startswith('<cat1> renders text')"
-  - id: spec-text
-    label: Write `<spec>` instead of `<<spec>>`
-    edits:
-      - find: "in <<spec>>?"
-        replace: "in <spec>?"
-    explain: |
-      Now the spec is text in the sentence, so only the image is attached. The sentence was
-      written to name an attachment, and it shows: `the description in Wanted: an orange cat
-      with green eyes.?` For a short string, `<x>` or `<<x>>` is your choice.
-    assert:
-      - 'user(0).count("<document ") == 0'
-      - '"the description in Wanted: an orange cat with green eyes.? Compare cat1" in user(0)'
-  - id: same-file
-    label: Load `cat.png` again as `cat2` and use `<<cat2>>` the second time
-    edits:
-      - find: "[cat1: Image] = `image(\"cat.png\")`\n"
-        replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat.png\")`\n"
-      - find: "Compare <<cat1>> carefully"
-        replace: "Compare <<cat2>> carefully"
-    explain: |
-      The request does not change at all. Kedi attaches the same content once, and every
-      mention of it shows the first ID, so the text still says `Compare cat1 carefully`.
-    assert:
-      - 'user(0).count("<image ") == 1'
-      - '"Compare cat1 carefully" in user(0)'
-  - id: other-file
-    label: Load `cat2.png` as `cat2` and use `<<cat2>>` the second time
-    edits:
-      - find: "[cat1: Image] = `image(\"cat.png\")`\n"
-        replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat2.png\")`\n"
-      - find: "Compare <<cat1>> carefully"
-        replace: "Compare <<cat2>> carefully"
-    explain: |
-      Different content gets its own attachment under its own ID: two images, and the text
-      says `Compare cat2 carefully`.
-    assert:
-      - 'user(0).count("<image ") == 2'
-      - '"Compare cat2 carefully" in user(0)'
-takeaway: '`<<x>>` attaches the value once per prompt and writes its ID; the file name never reaches the model.'
+      - "'must return an exact bool; received int' in error"
+      - "error_line == 6"
+takeaway: |
+  A trailing colon keeps a condition in Python, with nothing sent. Without it the condition is
+  a claim the model judges, so save claims for what your program cannot compute.

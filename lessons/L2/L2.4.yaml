@@ -1,69 +1,79 @@
 id: L2.4
-title: Which characters are syntax?
+title: What runs at the same time?
 intro: |
-  Prompts are prose, and prose has arrows and comparisons in it. Kedi has to tell which `<`
-  and `>` start a substitution and which are just text. It decides before anything is sent.
+  Three templates, written one after another. This lab runs the program the way `kedi FILE`
+  does, with Kedi's default concurrency on. The panel shows the requests in a fixed order, not
+  the order they were sent.
+parallel: true
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  >> Plan: fetch -> parse when 4 >= 3, then [step].
-  >> Is 3 < 4 true? [ok: bool]
-  = `(step, ok)`
+  >> Name a [fruit].
+  >> Name a [color].
+  >> Combine <fruit> and <color> into a [phrase].
+  = <phrase>
 answers:
-  - {step: store}
-  - true
+  - {fruit: mango}
+  - {color: teal}
+  - {phrase: teal mango}
 predict:
-  kind: line
-  question: Kedi refuses this program before it sends anything. Which line does it point at?
+  kind: number
+  question: At most, how many of this program's requests are in flight at the same moment?
+  of: "max_in_flight"
   explain: |
-    Line 4: `'<' at column 9 is never closed; write '\<' for a literal '<'`. Arrows and
-    comparisons such as `->`, `>=` and `<=` are plain text, so line 3 is fine. Any other `<`
-    or `>` is a delimiter, and one without its partner is almost always a typo for `<field>`,
-    so Kedi stops instead of sending it as written.
+    Two. The fruit and the color read nothing, so Kedi sends both at once. The phrase reads both
+    answers, so it waits for them and goes out alone. There is no operator for this: Kedi reads
+    the dataflow from the program. Each template's output is a promise, and a later call waits
+    only for the promises it reads.
+# Each request must be shown with its own render: the field its schema asks for is the one its
+# message names. Concurrent renders once paired a request with another's schema (review R0).
 assert:
-  - "requests == 0"
-  - "error_line == 4"
-  - "error.startswith(\"'<' at column 9 is never closed\")"
+  - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
+  - "requests == 3"
+  - "max_in_flight == 2"
+  - "any('Combine mango and teal into a [phrase].' in text for text in users())"
+  - "value == \"'teal mango'\""
 variants:
-  - id: escape
-    label: Escape it as `\<`
+  - id: chain
+    label: Ask for a color that goes with the fruit
     edits:
-      - find: "Is 3 < 4"
-        replace: "Is 3 \\< 4"
+      - find: ">> Name a [color]."
+        replace: ">> Name a [color] that goes with <fruit>."
     explain: |
-      Both prompts go out. The backslash only tells Kedi the `<` is text, so the model reads
-      `Is 3 < 4 true? [ok]` without it, and line 3 reaches the model exactly as written.
+      Now the color reads the fruit, so it waits for that answer, and the phrase still waits for
+      both: a chain, one request at a time. Still three requests, but none of them overlap.
     assert:
-      - "requests == 2"
-      - "'Plan: fetch -> parse when 4 >= 3, then [step].' in user(0) + user(1)"
-      - "'Is 3 < 4 true? [ok]' in user(0) + user(1)"
-  - id: less-equal
-    label: Ask `3 <= 4` instead
+      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
+      - "requests == 3"
+      - "max_in_flight == 1"
+      - "any('Name a [color] that goes with mango.' in text for text in users())"
+  - id: show
+    label: Show the fruit right after asking for it
     edits:
-      - find: "Is 3 < 4"
-        replace: "Is 3 <= 4"
+      - find: ">> Name a [fruit].\n"
+        replace: ">> Name a [fruit].\n> show: <fruit>\n"
     explain: |
-      `<=` is one of the comparisons Kedi reads as text, like `>=` on line 3, so it needs no
-      escape and the model reads `Is 3 <= 4 true? [ok]`.
-    assert: ["requests == 2", "'Is 3 <= 4 true? [ok]' in user(0) + user(1)"]
-  - id: greater
-    label: Ask `4 > 3` instead
+      `> show:` needs the fruit's value on that line, so the program waits there for the answer,
+      prints `mango`, and only then reaches the color. The three requests read the same as the
+      base's, but they no longer overlap. A line that needs a value now holds back every call
+      written after it.
+    assert:
+      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
+      - "requests == 3"
+      - "max_in_flight == 1"
+      - "stdout == 'mango\\n'"
+  - id: independent
+    label: Let the phrase stop reading the other two
     edits:
-      - find: "Is 3 < 4"
-        replace: "Is 4 > 3"
+      - find: "Combine <fruit> and <color> into a [phrase]."
+        replace: "Invent a short [phrase]."
     explain: |
-      A lone `>` is a delimiter too, and it closes nothing, so the program is refused at the
-      same spot: `'>' at column 9 closes nothing; write '\>' for a literal '>'`.
-    assert: ["requests == 0", "error_line == 4", "'closes nothing' in error"]
-  - id: python-string
-    label: "Write it as Python: ``Is `\"3 < 4\"` true?``"
-    edits:
-      - find: "Is 3 < 4"
-        replace: "Is `\"3 < 4\"`"
-    explain: |
-      Backticks mixed into template text run Python and insert the result as text, and inside
-      them `<` is just a character. The model reads the same `Is 3 < 4 true? [ok]` as with the
-      escape.
-    assert: ["requests == 2", "'Is 3 < 4 true? [ok]' in user(0) + user(1)"]
-takeaway: 'In template text `<`, `>`, `[`, `]` and the backtick are delimiters; `\` escapes and `#` starts a comment. Arrows and comparisons such as `->` and `<=` are plain text, but a lone `<` or `>` is not, and a delimiter without its partner stops the program before anything is sent.'
-optional: true
+      Nothing reads anything now, so all three requests go out at once. Kedi runs independent
+      calls on a shared pool of eight workers, so three fit.
+    assert:
+      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
+      - "requests == 3"
+      - "max_in_flight == 3"
+takeaway: |
+  Kedi sends independent calls together. A call waits for the values it reads, and a line that
+  needs a value now holds back the calls after it.

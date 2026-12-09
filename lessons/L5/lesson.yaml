@@ -1,36 +1,34 @@
 id: L5
 number: 5
-title: Profiles, instructions, history; direct versus agent mode
-summary: Your instructions, profiles, the mode and history all change the request. See where each one lands, and how much of a request repeats the one before it.
+title: Values, text and references
+summary: '`<x>` writes text, `<<x>>` attaches a value, and single-backtick Python standing alone keeps one. See which reaches the model, and why Kedi never converts between them for you.'
 intro: |
-  A request is more than its prompt. A real program also tells the model who to be, runs some
-  calls as an agent, and lets later calls build on earlier ones. Each of these changes the
-  request, and none of them changes your templates.
+  You have written `<x>` in templates since lesson 1 without asking what it does to a list,
+  a number or an image. A Kedi program holds two kinds of things: Python values and the text
+  of the prompts it sends. Kedi keeps a strict line between them, and three forms cross it.
 
-  This lesson watches two places in the request. The **system text** is built from instruction
-  parts: the ones you write and the ones Kedi adds. The **messages** start as the prompt alone,
-  and history changes what comes with it.
+  - `<x>` writes the *text form* of `x` into the prompt.
+  - `<<x>>` attaches `x` to the request and writes only its ID.
+  - Single-backtick Python keeps a Python value when it stands alone, as the whole right side
+    of a binding (`` [v: list[str]] = `items` ``) or as a procedure argument. Mixed into text,
+    as in a prompt, it writes the text form, like ``<`items`>``.
 
-  From this lesson on, look at the line above each request. It says how large the request is,
-  and how much of it an earlier request already held, word for word. That repeated start is
-  what a provider's prompt cache can reuse, and two labs here are about keeping it and
-  breaking it.
-labs: [L5.1, L5.2, L5.4, L5.5, L5.3, L5.6]
+  Text never becomes a value on its own. The first lab shows what Kedi does when text ends
+  up where a value belongs; the others show what the model reads for each form, and what an
+  attached value costs in a conversation.
+labs: [L5.1, L5.2, L5.3, L5.4, L5.5, L5.6]
 reverse:
-  lab: L5.2
-  target: instructions
-  question: This program sent the requests shown here. Which one change to the base program did that?
-  explain: The second request gained a `profile.instructions` part and still replays the first prompt and answer. New instructions keep the lane; a new model would have started a fresh one.
+  lab: L5.3
+  target: spec-text
+  question: This program sent the request shown here. Which one change to the base program did that?
+  explain: Only the image is attached, and the spec's words sit inside the sentence. That is `<spec>`, a substitution, where the base had the reference `<<spec>>`.
 outro: |
-  Kedi builds the system text from parts in a fixed order: the template's contract, your
-  instructions, then the contracts agent mode brings for tools and artifacts. A profile
-  replaces the instructions in force, and a capability adds to them. History fills the
-  messages with earlier prompts and answers, one lane per adapter, model and setup.
+  `<x>` writes one fixed text form per type, taken from the data and not from how Python
+  prints it. `<<x>>` attaches the content once per prompt, under the
+  name of the first binding that holds it, never the file name. In a conversation a later
+  reference to a value the replayed turns already hold writes only its ID. A value comes only from single-backtick Python
+  standing alone, and when Kedi can see from the source that text would land where a value
+  belongs, it refuses the program before the first request.
 
-  A conversation only grows at its end, so each request starts with the one before it. A
-  change at the head of a request (its instructions, its tools, its answer schema) or a
-  processor that drops old turns breaks that repeated start; new text at the end keeps it.
-
-  Next: tools. In agent mode the tool-call instructions you saw here come with a loop that
-  sends a tool's result back to the model. Direct mode has no such loop, so what happens to a
-  tool there?
+  Next: tools. A tool's result is one more value that has to reach the model, or the
+  program, and where it goes depends on the mode.

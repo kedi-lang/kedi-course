@@ -11,15 +11,15 @@ questions:
   title: What you will be able to say about any run
   text: "Kedi sends the requests an agent framework sends. Reading them here is reading how agents work: what is sent again on every turn, what a provider can reuse, what a model is never shown."
   items:                         # each links to the lab that teaches it
-    - {text: "Who wrote each part of a request?", lab: L5.1}
-    - {text: "How large is it, and what did each feature add?", lab: L6.5}
-    - {text: "How much of it repeats the request before?", lab: L5.4}
+    - {text: "Who wrote each part of a request?", lab: L4.1}
+    - {text: "How large is it, and what did each feature add?", lab: L6.3}
+    - {text: "How much of it repeats the request before?", lab: L4.3}
     - {text: "Who ran the tool, and what came back?", lab: L6.1}
     - {text: "What cost one more request?", lab: L3.1}
     - {text: "What ended the run?", lab: L8.1}
     - {text: "What did the model never see?", lab: L7.1}
-    - {text: "Which requests went out together?", lab: L4.4}
-    - {text: "What does a failure midway change?", lab: L8.5}
+    - {text: "Which requests went out together?", lab: L2.5}
+    - {text: "What does a failure midway change?", lab: L8.4}
 needs:
   title: What you need
   text: "Who it is for: people who write programs that call models, or are about to."

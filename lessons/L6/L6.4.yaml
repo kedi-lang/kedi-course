@@ -1,95 +1,106 @@
 id: L6.4
-title: When a tool fails
+title: What if nobody approves?
 intro: |
-  `find` raises `LookupError` for an order it does not know. The scripted agent asks for
-  `ord_1`; if it learns that this failed, it asks for `ord_2` and then reports a status. The
-  body prints a line on every attempt.
+  An agent may call `save_note`, a Python function from the program's first block. It declares
+  no risk, and the program sets no `> approval:`. The scripted model asks for one `save_note`
+  call; if it gets another turn, it reports a status. The body prints a line when it runs.
 base: |
+  ```
+  def save_note(text: str) -> str:
+      """Save a short note."""
+      print(f"saved: {text}")
+      return "saved"
+  ```
   > agent: pydantic
   > model: openai/gpt-6-luna
-  @find(order_id: str) -> str:
-    > tool:
-      risk: read_only
-    ```
-    print(f"find {order_id}")
-    if order_id != "ord_2":
-        raise LookupError(f"no order {order_id}; known: ord_2")
-    ```
-    = found <order_id>
-  > use: find
-  >> Find order ord_1 and report [status].
+  > use: save_note
+  >> Save a note that says hello, then report [status].
   = <status>
 answers:
-  - {tool: find, args: {order_id: ord_1}}
-  - {tool: find, args: {order_id: ord_2}}
-  - {status: "There is no ord_1; ord_2 was found."}
+  - {tool: save_note, args: {text: hello}}
+  - {status: "The note was not saved: the tool was denied."}
 predict:
-  kind: number
-  question: How many requests reach the model?
-  of: "requests"
+  kind: choice
+  question: What happens to the call?
+  choices:
+    - text: The note is saved, and the model reports it.
+      when: "'saved: hello' in stdout"
+    - text: The run stops with an approval error.
+      when: "not ok"
+    - text: Kedi denies the call, tells the model, and the run goes on.
+      when: "ok and requests == 2 and stdout == ''"
   explain: |
-    Three. The failure goes back to the model as the call's result: `Tool find failed:
-    LookupError: no order ord_1; known: ord_2. Correct the arguments if they caused this, or
-    continue without this result.` The model corrects its argument in request 2, and request 3
-    carries both results. Kedi sends back a `ValueError`, `LookupError` or `OSError` because
-    better arguments can fix those.
+    Two requests, and the body never ran. A tool that declares no risk counts as `mutating`, and
+    with no policy Kedi denies mutating calls. The denial goes back to the model as the call's
+    result, starting `Tool 'save_note' was denied: no approval policy configured`, so the model
+    can report it. There are two ways out: declare the risk of a tool that only reads, or set
+    `> approval:`. This page runs the program without a terminal. When you run it with `kedi FILE` in a terminal, Kedi asks you instead:
+    Allow once, Deny, or Allow always for this run.
 assert:
-  - "requests == 3"
-  - "stdout == 'find ord_1\\nfind ord_2\\n'"
-  - "any(m['role'] == 'tool' and 'Tool find failed: LookupError: no order ord_1; known: ord_2.' in m['text'] for m in messages(1))"
-  - "any(m['role'] == 'tool' and m['text'] == 'found ord_2' for m in messages(2))"
+  - "ok"
+  - "requests == 2"
+  - "stdout == ''"
+  - "tool_text(0, 'save_note') == 'Save a short note.'"
+  - "'reason' not in tool_schema(0, 'save_note')['properties']"
+  - "any(m['role'] == 'tool' and m['text'].startswith(\"Tool 'save_note' was denied: no approval policy configured\") for m in messages(1))"
+  - "any(m['role'] == 'tool' and '> approval:' in m['text'] for m in messages(1))"
 variants:
-  - id: type-error
-    label: "Raise `TypeError` instead"
-    edits:
-      - find: "raise LookupError"
-        replace: "raise TypeError"
-    explain: |
-      The run ends at the first call, with the `TypeError` at line 9, the `raise`. Kedi sends back
-      only the failures that better arguments can fix; any other exception, such as `TypeError`,
-      points at a bug in the program, so Kedi stops the run instead of letting the model work
-      around it.
-    assert: ["not ok", "requests == 1", "error_type == 'TypeError'", "error_line == 9", "stdout == 'find ord_1\\n'"]
-  - id: retries
-    label: "Add `retries: 2` to `> tool:`"
-    edits:
-      - find: "    risk: read_only\n"
-        replace: "    risk: read_only\n    retries: 2\n"
-    explain: |
-      Still three requests, but `find ord_1` prints three times. Tool retries run the body again
-      inside one call, and the model sees only the last attempt's failure.
-    assert: ["requests == 3", "stdout == 'find ord_1\\nfind ord_1\\nfind ord_1\\nfind ord_2\\n'"]
   - id: direct
     label: "Run it in direct mode (`> adapter: pydantic`)"
     edits:
       - find: "> agent: pydantic"
         replace: "> adapter: pydantic"
     answers:
-      - {status: Order ord_1 is on its way., kedi_tool_calls: [{tool: find, args: {order_id: ord_1}}]}
+      - {status: The note is saved., kedi_tool_calls: [{tool: save_note, args: {text: hello}}]}
     explain: |
-      The statement fails with the `LookupError` itself, at line 9. In direct mode the call runs
-      after the model's only answer, as the editor's warning says, so there is no one to send the
-      failure to: a failing call fails the statement and binds nothing.
-    assert: ["not ok", "requests == 1", "error_type == 'LookupError'", "error_line == 9", "stdout == 'find ord_1\\n'", "warnings == ['K-DIRECT-TOOL-RESULT']"]
-  - id: wrong-argument
-    label: "The model's first call names its argument `order`, not `order_id`"
-    answers:
-      - {tool: find, args: {order: ord_2}}
-      - {tool: find, args: {order_id: ord_2}}
-      - {status: Order ord_2 was found.}
-    ask:
-      kind: number
-      question: "The *Printed* box shows each run of the body. How many times does the body run?"
-      of: "stdout.count('find ')"
-    explain: |
-      Once. Kedi checks a call's arguments against the tool's parameters before the body
-      runs. The first call does not fit, so no body runs; the model gets a result that says
-      which argument is missing, and its second call is right. A model's call is a request to
-      the program, not a command: it is validated, and a bad one costs a turn and nothing
-      else.
+      The statement fails. In direct mode Kedi takes every call in the answer through approval
+      before any body runs, and no later request exists to report a denial in, so the denial
+      fails the statement. The body never runs.
     assert:
-      - "requests == 3"
-      - "stdout == 'find ord_2\\n'"
-      - "any(m['role'] == 'tool' and 'ToolArgumentError' in m['text'] and 'order_id' in m['text'] for m in messages(1))"
-takeaway: A failure that better arguments can fix goes back to the agent as the call's result. Any other failure, and any failure in direct mode, stops the statement.
-optional: true
+      - "not ok"
+      - "requests == 1"
+      - "stdout == ''"
+      - "error.startswith(\"Tool 'save_note' was denied: no approval policy configured\")"
+  - id: allow
+    label: "Add `> approval: allow`"
+    edits:
+      - find: "> use: save_note\n"
+        replace: "> approval: allow\n> use: save_note\n"
+    answers:
+      - {tool: save_note, args: {text: hello}}
+      - {status: The note is saved.}
+    explain: |
+      The policy allows mutating tools, so the body runs, prints `saved: hello`, and request 2
+      carries its result, `saved`.
+    assert:
+      - "stdout == 'saved: hello\\n'"
+      - "any(m['role'] == 'tool' and m['text'] == 'saved' for m in messages(1))"
+  - id: deny
+    label: "Add `> approval: deny`"
+    edits:
+      - find: "> use: save_note\n"
+        replace: "> approval: deny\n> use: save_note\n"
+    explain: |
+      Denied again, for a different reason: `Tool 'save_note' was denied: static deny policy`.
+      As in the base, the run goes on and the model reports the denial.
+    assert:
+      - "stdout == ''"
+      - "any(m['role'] == 'tool' and m['text'] == \"Tool 'save_note' was denied: static deny policy\" for m in messages(1))"
+  - id: read-only
+    label: 'Mark it read-only: `@kedi.tool(risk="read_only")`'
+    edits:
+      - find: "def save_note(text: str) -> str:"
+        replace: "import kedi\n\n@kedi.tool(risk=\"read_only\")\ndef save_note(text: str) -> str:"
+    answers:
+      - {tool: save_note, args: {text: hello}}
+      - {status: The note is saved.}
+    explain: |
+      The body runs with no policy at all. A Python function declares its risk with
+      `@kedi.tool(risk=...)`; a procedure writes `risk: read_only` in its `> tool:` block, as in
+      lab L6.1. Without a policy Kedi allows read-only tools and denies the rest, so the risk a
+      tool declares decides. Here the declaration is false and lets a write through: declare
+      `read_only` only for a tool that only reads.
+    assert:
+      - "stdout == 'saved: hello\\n'"
+      - "any(m['role'] == 'tool' and m['text'] == 'saved' for m in messages(1))"
+takeaway: A tool is `mutating` unless it declares otherwise, and a mutating call needs a policy. Without one, an agent is told no and a direct statement fails.

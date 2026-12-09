@@ -1,82 +1,81 @@
 id: L5.6
-title: Instructions on demand
+title: An image for an answer
 optional: true
 intro: |
-  A skill is a file of instructions for one kind of task, here
-  `.agents/skills/release-notes/SKILL.md` next to the program: "Write one line per change,
-  newest first. Start each line with the area in brackets." `> skills:` turns skills on
-  (`include_registry: false` keeps to the project's own). The scripted model reads the skill,
-  then writes the notes.
+  A capture can be typed `Image`. The program attaches two images and asks which is sharper;
+  `best` should end up holding one of them. The scripted model answers `other`.
 base: |
-  > agent: pydantic
+  > adapter: pydantic
   > model: openai/gpt-6-luna
-  > skills:
-      enabled: true
-      include_registry: false
-  [notes] << Write release notes for the parser fix.
-  = <notes>
+  > import: media
+  [cat: Image] = `image("cat.png")`
+  [other: Image] = `image("cat2.png")`
+  [best: Image] << Which of <<cat>> and <<other>> is sharper?
+  = `best is other`
 answers:
-  - {tool: read_skill, args: {skill_name: release-notes}}
-  - {text: "[parser] Fix a crash on empty input."}
+  - other
 predict:
   kind: choice
-  question: Where is the skill's text when the first request goes out?
+  question: "The answer must be an image. What does the model send back?"
   choices:
-    - text: In the instructions, with everything else the model should know.
-      when: "'newest first' in system_text(0)"
-    - text: Not in the request. The instructions name the skill, and a tool reads it.
-      when: "'newest first' not in system_text(0) and 'release-notes' in system_text(0) and 'read_skill' in tools(0)"
-    - text: In the user message, in front of the task.
-      when: "'newest first' in user(0)"
+    - text: The image itself, as the bytes of a picture.
+      when: "schema(0) is None"
+    - text: "A piece of text: the name of one of the images in the request."
+      when: "schema(0) == {'type': 'string'} and value == 'True'"
+    - text: A description of the image, which Kedi matches to the closest one.
+      when: "False"
   explain: |
-    Not in the request. The first request carries a `skills.instructions` part that lists the
-    skill by name and says how to read it, and two tools, `list_skills` and `read_skill`. The
-    skill's text arrives in request 2, as the result of the model's `read_skill` call. So a
-    program can have many skills and pay for the names only; the full text of one is sent
-    when a task needs it, and at the price of a turn.
+    A name. A model does not write media: the schema asks for a string, and Kedi adds a short
+    instruction part saying that where the answer holds an image, the model writes the name
+    the request gives one of its images. It answers `other`, and `best` is the very value
+    the program attached, not a copy: the program returns `True`. The same holds for a tool
+    argument that takes an image.
 assert:
-  - "requests == 2"
-  - "system(0) == ['grounding.instructions', 'skills.instructions', 'artifacts.instructions']"
-  - "'<Skill>release-notes</Skill>' in system_text(0)"
-  - "system_text(0).count('<Skill>') == 1"
-  - "tools(0)[:2] == ['list_skills', 'read_skill']"
-  - "any(m['role'] == 'tool' and m['name'] == 'read_skill' and 'newest first' in m['text'] for m in messages(1))"
+  - "requests == 1 and value == 'True'"
+  - "system(0) == ['media_output.instructions']"
+  - "schema(0) == {'type': 'string'}"
+  - "user(0).count('<image id=') == 2"
 variants:
-  - id: no-read
-    label: The model writes the notes without reading the skill
+  - id: wrong-name
+    label: "With `> retries: 1`, the model first answers with a file name, `second.png`"
+    edits:
+      - find: "> import: media\n"
+        replace: "> import: media\n> retries: 1\n"
     answers:
-      - {text: Fixed a parser crash.}
+      - second.png
+      - other
     ask:
       kind: number
-      question: How many requests does the run send now?
+      question: How many requests does the program send?
       of: requests
     explain: |
-      One, and the notes are not in the house style: the model never saw it. Kedi's
-      instructions ask the model to read a relevant skill before it answers, and whether it
-      does is the model's choice. What must always hold belongs in `> instructions:`.
+      Two. `second.png` is not a name in the request, so the answer does not fit, and the
+      correction lists the names the model may use: `cat` and `other`. Kedi never fetches or
+      guesses an image from what a model writes, a URL included; without `> retries:` the
+      statement would have failed after one request.
     assert:
-      - "requests == 1"
-      - "value == \"'Fixed a parser crash.'\""
-  - id: "off"
-    label: "Remove the `> skills:` block"
+      - "requests == 2 and value == 'True'"
+      - "any(m['role'] == 'correction' and '(cat, other)' in m['text'] for m in messages(1))"
+  - id: text
+    label: "Ask for text: `[best]`"
     edits:
-      - find: "> skills:\n    enabled: true\n    include_registry: false\n"
-        replace: ""
+      - find: "[best: Image] << Which of <<cat>> and <<other>> is sharper?\n= `best is other`"
+        replace: "[best] << Which of <<cat>> and <<other>> is sharper?\n= <best>"
     answers:
-      - {text: Fixed a parser crash.}
+      - {text: other}
     ask:
       kind: choice
-      question: What does the request lose?
+      question: The model still answers `other`. What does the program hold now?
       choices:
-        - text: Nothing. Skills cost nothing until one is read.
-          when: "size(0) == was['size'](0)"
-        - text: "The part that lists the skills, and the two tools that read them."
-          when: "'skills.instructions' not in system(0) and 'read_skill' not in tools(0) and size(0) < was['size'](0)"
+        - text: The second image, as before.
+          when: "value == 'True'"
+        - text: "The word `other`, five letters of text."
+          when: "value == \"'other'\""
     explain: |
-      The `skills.instructions` part and the two tools, about 1,500 characters. That is
-      the fixed price of having skills on, paid on every request, and it does not grow with
-      the length of the skills, only a little with their number.
+      The word. Without the type there is no schema and no media instruction: the same
+      answer is only text, and nothing ties it to a value of the program. The type is what
+      turns a name back into the thing it names.
     assert:
-      - "requests == 1"
-      - "system(0) == ['artifacts.instructions']"
-takeaway: A skill's name travels on every request; its text is sent only when the model asks for it. Instructions needed by few tasks cost little that way, and are read only if the model chooses to.
+      - "value == \"'other'\""
+      - "system(0) == [] and schema(0) is None"
+takeaway: A model never sends media. Where an answer or a tool argument is typed as media, the model writes the name of something the request attached, and Kedi puts the value back.

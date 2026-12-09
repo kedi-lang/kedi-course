@@ -11,14 +11,19 @@ intro: |
   does, a different question each time. Two changes at once teach you about neither.
 
   The program is in the middle; point at any part of it for Kedi's own note on it, as your
-  editor would show it. On the right is *what the model sees*: each request in the order it
-  went out, as a box that holds the instructions, the messages as they reach the model, the
+  editor would show it. On the right is *what the model sees*: each request, in the order it
+  went out unless several left together, as a box that holds the instructions, the messages as they reach the model, the
   shape its answer must fit and the tools it is offered. What the model sends back sits
   outside the box. The tabs above the program reopen any run you have seen.
 
-  Every program names its mode at the top. `> adapter: pydantic` is *direct mode*: Kedi sends
+  A few marks are all you need to read the programs. A `>>` line is a template: a sentence
+  the model completes, where `[name]` or `[name: type]` is a field for it to fill. `<name>`
+  writes a value you already have into a sentence. `[name] = ...` gives a name to a value,
+  single backticks hold Python, and the last line, `= ...`, is what the program returns.
+
+  Every program names its mode, usually at the top. `> adapter: pydantic` is *direct mode*: Kedi sends
   the request and takes the answer that comes back. `> agent: pydantic` runs the call as an
-  agent, which can call tools and take more turns before it answers. Lesson 5 compares them.
+  agent, which can call tools and take more turns before it answers. Lesson 4 compares them.
 labs: [L1.1, L1.2, L1.3, L1.4]
 reverse:
   lab: L1.1
@@ -27,6 +32,9 @@ reverse:
   explain: Two `>>` blocks are two prompts, so two requests, each with its own field list.
 outro: |
   A template is compiled into a field list and a template string. The types and descriptions
-  you write go to the schema, not into the sentence; the form you use decides whether Kedi
-  adds its template instructions at all; and your own `> instructions:` arrive as a part of
-  their own, the same for every model. Next: what `<x>` and `<<x>>` do to the request.
+  you write go to the schema, not into the sentence. The form you use decides whether Kedi
+  adds its rules for filling a template, a fixed text that is the same for every template;
+  your own `> instructions:` arrive as a part of their own after it; and the sentence you
+  wrote travels in the message, after both.
+
+  Next: procedures, conditions and loops, and how many requests each of them sends.

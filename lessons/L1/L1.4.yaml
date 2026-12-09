@@ -16,18 +16,19 @@ predict:
   kind: choice
   question: Where does "Answer as a careful film historian." reach the model?
   choices:
-    - text: Inside Kedi's template instructions, as one part.
+    - text: Inside Kedi's filling rules, as one part.
       when: "len(system(0)) == 1 and 'film historian' in system_text(0)"
-    - text: In a part of its own, after Kedi's template instructions.
+    - text: In a part of its own, after Kedi's filling rules.
       when: "system(0) == ['template.instructions', 'profile.instructions']"
-    - text: In a part of its own, before Kedi's template instructions.
+    - text: In a part of its own, before Kedi's filling rules.
       when: "system(0) == ['profile.instructions', 'template.instructions']"
     - text: In the message, before the field list.
       when: "'film historian' in user(0)"
   explain: |
-    In a part of its own, `profile.instructions`, after Kedi's template contract. Kedi does not
-    rewrite its own part to fit yours, and the message still begins with the field list: your
-    instructions sit beside the template, not inside it.
+    In a part of its own, `profile.instructions`, after Kedi's filling rules
+    (`template.instructions`). Those rules are a fixed text, and Kedi does not rewrite them to
+    fit yours. The message still begins with the field list: the template's sentence is in
+    the message, and both instruction parts come before it.
 assert:
   - "system(0) == ['template.instructions', 'profile.instructions']"
   - "system_text(0).endswith('</TemplateInstructions>\\nAnswer as a careful film historian.')"

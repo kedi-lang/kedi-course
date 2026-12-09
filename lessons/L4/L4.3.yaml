@@ -1,78 +1,140 @@
 id: L4.3
-title: A loop asks again
+title: What a second request repeats
 intro: |
-  `> loop:` repeats its body while its condition holds. This condition has no trailing colon,
-  so it is a claim for the model, and the body asks the model to shorten the sentence and
-  writes the result back to `text` with `:=`. The scripted model shortens the sentence twice
-  (`The quick fox jumps over the dog`, then `The fox jumps`) and judges each claim honestly.
+  With history on, the second ask is sent with the first question and its answer in front of
+  it. Providers keep a cache of the prompts they have just read, and they match a new request
+  against it from its first character on: what matters is how much of a request is an earlier
+  one, word for word, before the two part ways. The panel measures that for every request.
+  Here the model answers `The Loire.` and then `About 1,006.`
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  [text] = The quick brown fox jumps over the lazy dog
-  > loop: <text> has more than five words
-    >> Shorten this by a few words: <text> [shorter]
-    [text] := <shorter>
-  = <text>
+  > history: enabled
+  > instructions: Be brief.
+  [river] << Name a river in France.
+  [length] << How long is it, in kilometres?
+  = <river> <length>
 answers:
-  - true
-  - {shorter: The quick fox jumps over the dog}
-  - true
-  - {shorter: The fox jumps}
-  - false
+  - {text: The Loire.}
+  - {text: "About 1,006."}
 predict:
-  kind: number
-  question: The body runs twice. How many requests does the program send?
-  of: requests
+  kind: choice
+  question: How much of request 2 is request 1, word for word?
+  choices:
+    - text: None of it. Kedi writes each request anew, so no two start the same way.
+      when: "kept(1) == 0"
+    - text: Only the instructions. The messages are written again for the new question.
+      when: "kept(1) > 0 and continues(1) is None"
+    - text: All of request 1, in the same order. The answer and the new question come after it.
+      when: "continues(1) == 0"
   explain: |
-    Five. Kedi writes the claim again with the current `text` and sends it before every
-    iteration, the one that ends the loop included: three claims, two of them true, and two
-    requests from the body. Each claim is a request of its own, with Kedi's claim instructions
-    and a yes-or-no schema, and none of them sees the others: a loop is not a conversation.
-    A loop that runs *n* times on a claim sends *n* + 1 claims.
+    All of it. Kedi does not rewrite a conversation, it adds to its end: request 2 is request 1
+    (the instructions and the first question), then the model's answer, then the new question.
+    So the 32 characters of request 1 are the start of request 2, and a provider's cache can
+    reuse them; only the 40 characters after them are new to it. This is the shape every long
+    conversation relies on. (Providers cache only a prefix above a minimum size, about a
+    thousand tokens for most, so a request this small is never cached. The shape is the point.)
 assert:
-  - "requests == 5"
-  - "value == \"'The fox jumps'\""
-  - "[user(i) for i in (0, 2, 4)] == ['Claim: The quick brown fox jumps over the lazy dog has more than five words', 'Claim: The quick fox jumps over the dog has more than five words', 'Claim: The fox jumps has more than five words']"
-  - "all(system(i) == ['runtime.claim'] and len(messages(i)) == 1 for i in (0, 2, 4))"
+  - "requests == 2"
+  - "size(0) == 32 and size(1) == 72"
+  - "continues(1) == 0 and kept(1) == 32"
+  - "[m['role'] for m in messages(1)] == ['user', 'model', 'user']"
 variants:
-  - id: python
-    label: "Count the words in Python: `` > loop: `len(text.split()) > 5`: ``"
+  - id: typed
+    label: "Ask for the length as a number: `[length: int]`"
     edits:
-      - find: "> loop: <text> has more than five words"
-        replace: "> loop: `len(text.split()) > 5`:"
+      - find: "[length] << How long is it, in kilometres?"
+        replace: "[length: int] << How long is it, in kilometres?"
     answers:
-      - {shorter: The quick fox jumps over the dog}
-      - {shorter: The fox jumps}
-    ask:
-      kind: number
-      question: How many requests does the program send now?
-      of: requests
-    explain: |
-      Two, both from the body. The trailing colon keeps the condition in Python, which can
-      count words exactly and for nothing. A claim is for what your program cannot compute,
-      and in a loop its cost is paid on every pass.
-    assert:
-      - "requests == 2"
-      - "value == \"'The fox jumps'\""
-  - id: false-first
-    label: The model judges the first claim false
-    answers:
-      - false
+      - {text: The Loire.}
+      - 1006
     ask:
       kind: choice
-      question: What does the program return?
+      question: Request 2 still replays the conversation. Where does it stop being request 1 now?
       choices:
-        - text: The sentence as it was. The body never ran.
-          when: "requests == 1 and 'lazy dog' in value"
-        - text: The sentence shortened once. A loop runs its body before it checks.
-          when: "requests > 1"
-        - text: An error. A claim that fails stops the program.
-          when: "not ok"
+        - text: Nowhere. It still starts with all of request 1.
+          when: "continues(1) == 0"
+        - text: At the new question, as before.
+          when: "stops(1) == 'messages' and continues(1) is None"
+        - text: From the top. It carries an answer schema now, which a provider reads ahead of the conversation, and request 1 had none.
+          when: "stops(1) == 'answer schema'"
     explain: |
-      The sentence as it was, after one request. The condition comes first, so a false claim
-      means no pass at all. Nine words are more than five, and a real model may still say no:
-      a claim is a judgment, and the program goes where the judgment sends it.
+      From the top. The three messages are the same as before, but a typed answer sends a
+      schema. The schema travels with the tool definitions, not in the system text or the
+      messages, and providers match that part of a request before the instructions and the
+      messages: one documents its cache order as tools, system,
+      messages, another lists tool schemas among what changes the cached prefix. Request 1
+      had no schema, so nothing of it is a prefix of request 2. Changing what you ask *for*
+      in the middle of a conversation costs the whole prefix, however little the words change.
     assert:
-      - "requests == 1"
-      - "value == \"'The quick brown fox jumps over the lazy dog'\""
-takeaway: A loop on a claim asks the model before every pass, so each pass costs a request before its body sends anything. Keep a condition in Python when Python can decide it.
+      - "value == \"'The Loire. 1006'\""
+      - "len(messages(1)) == 3"
+      - "stops(1) == 'answer schema' and kept(1) == 0"
+  - id: instructions
+    label: Give the second ask its own instructions
+    edits:
+      - find: "[length] << How long is it, in kilometres?"
+        replace: "> instructions: Answer with a number.\n[length] << How long is it, in kilometres?"
+    answers:
+      - {text: The Loire.}
+      - {text: "1,006"}
+    ask:
+      kind: number
+      question: How many messages does request 2 hold now?
+      of: "len(messages(1))"
+    explain: |
+      Still three: new instructions do not start a new conversation, so the first question and
+      its answer are replayed under them. But the instructions come before every message, and
+      they are no longer `Be brief.` The prefix breaks there, ahead of the first message, so
+      a cache would have to read the whole conversation again. Instructions that change from
+      one request to the next, such as the time of day written into them, do this on every
+      request.
+    assert:
+      - "len(messages(1)) == 3"
+      - "stops(1) == 'instructions' and kept(1) == 0"
+      - "system_text(1) == 'Answer with a number.'"
+  - id: no-history
+    label: "Remove `> history: enabled`"
+    edits:
+      - find: "> history: enabled\n"
+        replace: ""
+    ask:
+      kind: choice
+      question: What does request 2 repeat now?
+      choices:
+        - text: Nothing. Without history the two requests have nothing in common.
+          when: "kept(1) == 0"
+        - text: Only the instructions. They are the same, and the first message already differs.
+          when: "kept(1) == size(1, 'system') and len(messages(1)) == 1"
+        - text: All of request 1, as before.
+          when: "continues(1) == 0"
+    explain: |
+      Only the instructions. Each ask is now a conversation of its own, so request 2 holds one
+      message, and the model is asked how long "it" is without knowing what it is. The two
+      requests still open with the same nine characters, `Be brief.`: text that stays fixed
+      at the head of every request is reusable even between calls that share nothing else.
+    assert:
+      - "len(messages(1)) == 1"
+      - "kept(1) == 9 and continues(1) is None"
+  - id: reworded
+    label: Ask the first question in other words
+    edits:
+      - find: "[river] << Name a river in France."
+        replace: "[river] << Which French river is the longest?"
+    ask:
+      kind: choice
+      question: Request 2 follows request 1 again. Is all of request 1 still its start?
+      choices:
+        - text: Yes. Each run builds on its own first request, whatever its words are.
+          when: "continues(1) == 0"
+        - text: No. The first question changed, so the two requests now differ.
+          when: "continues(1) is None"
+    explain: |
+      Yes. A prefix is measured between the requests of one run, and this run's request 2 still
+      starts with its own request 1. What the change costs is across runs: a cache that had
+      read yesterday's wording would find nothing to reuse past the instructions. Keep the
+      part of a prompt that varies at its end, and the part that stays fixed at its start.
+    assert:
+      - "continues(1) == 0"
+      - "user(0) == 'Which French river is the longest?'"
+takeaway: With history on, a request is the one before it plus what came next, and that repeated start is what a provider's cache can reuse. A change to the instructions, the tools or the answer schema breaks it at the head; new text at the end leaves it whole.

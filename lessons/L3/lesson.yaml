@@ -25,5 +25,5 @@ outro: |
   what fits, and Kedi checks the
   answer against the same type, bounds and allowed values included. In direct mode an answer
   that does not fit stops the statement after one request, unless `> retries:` asks for more;
-  an agent's loop brings one retry of its own. Next: control flow, where a condition can be plain
-  Python or a claim the model judges, and statements that run at the same time.
+  an agent's loop brings one retry of its own. Next: what else goes into a request besides
+  the prompt: your instructions, profiles and history, in direct and agent mode.

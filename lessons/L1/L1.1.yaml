@@ -22,9 +22,11 @@ predict:
       when: "requests == 2"
       why: One `>>` block is one prompt, however many fields it has.
   explain: |
-    One template, one request. The model reads a field list first, then the template with each
-    field reduced to its name: `[director]`, `[year]`. Its answer is the values, not the finished
-    sentence.
+    One template, one request. Its message begins with a field list, then the template with
+    each field reduced to its name: `[director]`, `[year]`. The model's answer is the values,
+    not the finished sentence. Above the message the box shows one instruction part,
+    `template.instructions`: Kedi's own rules for filling a template, the same text for every
+    template. Lab L1.3 comes back to it.
 assert:
   - "requests == 1"
   - "system(0) == ['template.instructions']"

@@ -58,7 +58,7 @@ def answering(browser) -> list[str]:
             problems.append(f"{what}: {got!r}, expected {want!r}")
 
     # an order question, put right: move each part up to its place
-    page.goto((SITE / "L5/index.html").as_uri())
+    page.goto((SITE / "L4/index.html").as_uri())
     page.evaluate("localStorage.clear()")
     page.reload()
     page.locator(".btn.go").click()

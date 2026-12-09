@@ -33,7 +33,7 @@ from kedi.lsp.features import SEMANTIC_TOKEN_TYPES, compute_diagnostics, compute
 from .harness import FIXED_RULES, SHOWN_FIXED, ProgramDidNotFinish, run
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_VERSION = 2  # of the page data; answers a reader's browser kept for another version are dropped
+SCHEMA_VERSION = 3  # of the page data; answers a reader's browser kept for another version are dropped
 PREDICTION_KINDS = {"choice", "number", "order", "line"}
 GUESSES = ("same", "different", "fails")
 
@@ -558,6 +558,7 @@ def _home(lessons: list[dict[str, Any]]) -> str:
     # The lab to try, as its own page shows it, without what only that page needs.
     data = {
         "kedi": KEDI_VERSION,
+        "version": SCHEMA_VERSION,
         "lesson": {"id": lesson["id"], "number": lesson["number"]},
         "sample": {key: sample[key] for key in ("id", "title", "intro", "lines", "prediction", "facts")}
         | {"variants": [{"label": variant["label"]} for variant in sample["variants"]]},
@@ -580,11 +581,29 @@ def _home(lessons: list[dict[str, Any]]) -> str:
 _NO_SCRIPT = "<noscript><p style=\"padding:24px\">This course is interactive and needs JavaScript.</p></noscript>"
 
 
+def _same_filling_rules(lessons: list[dict[str, Any]]) -> None:
+    """The lessons say that `template.instructions` is one fixed text, the same for every
+    template. Fail the build the day Kedi makes that untrue."""
+
+    texts = {
+        part["text"]
+        for lesson in lessons
+        for lab in lesson["labs"]
+        for run in [lab, *lab["variants"]]
+        for request in run["facts"]["requests"]
+        for part in request["system"]
+        if part["part"] == "template.instructions"
+    }
+    if len(texts) > 1:
+        raise LabError(f"template.instructions has {len(texts)} different texts; the lessons call it one fixed text")
+
+
 def build_site(out: Path) -> None:
     lessons_root = ROOT / "lessons"
     SHOWN_FIXED.clear()
     lessons = [build_lesson(directory) for directory in sorted(p for p in lessons_root.iterdir() if (p / "lesson.yaml").exists())]
     lessons.sort(key=lambda lesson: lesson["number"])
+    _same_filling_rules(lessons)
     for rule, defect in FIXED_RULES.items():
         if not SHOWN_FIXED[rule]:
             raise LabError(f"Kedi no longer does this, so remove the rule {rule!r} from harness.py: {defect}")

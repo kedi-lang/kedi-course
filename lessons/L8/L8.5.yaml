@@ -1,120 +1,87 @@
 id: L8.5
-title: A fallback in the middle of a loop
+title: Too big to send
+optional: true
 intro: |
-  An agent on luna calls `lookup` and gets its result. Then luna's provider starts answering
-  HTTP 503, and keeps doing so. The program names a fallback model. The tool's body prints a
-  line when it runs, so the *Printed* box counts its runs.
+  Before each request, Kedi estimates its size and compares it with the model's context window.
+  By default it assumes a window of 200,000 tokens; `context_limit` in `> settings:` sets the
+  window the model really has. This program says 32,768 and puts an 11,400-character report
+  into its prompt.
 base: |
-  > agent: pydantic
+  > adapter: pydantic
   > model: openai/gpt-6-luna
-  > fallback: anthropic/claude-sonnet-5-5
-  @lookup(city: str) -> str:
-    > tool:
-      risk: read_only
-      description: Look up facts about a city.
-    `print(f"lookup ran for {city}")`
-    = facts about <city>
-  > use: lookup
-  [answer] << What is Paris known for?
-  = <answer>
+  > settings:
+      context_limit: 32768
+  [report: str] = `"All checks passed. " * 600`
+  >> Summarize the report as [summary: str]. Report: <report>
+  = <summary>
 answers:
-  - {tool: lookup, args: {city: Paris}}
-  - {fail: 503}
-  - {fail: 503}
-  - {fail: 503}
-  - {text: Its museums.}
+  - {summary: Every check passed.}
 predict:
-  kind: choice
-  question: Luna fails after the tool has run. Where does the fallback model start?
-  choices:
-    - text: At the beginning. It gets the question, and calls `lookup` itself.
-      when: "stdout.count('lookup ran') == 2"
-    - text: "Where luna stopped. It gets the question, luna's call and the result, and answers."
-      when: "stdout.count('lookup ran') == 1 and ok and models[-1].startswith('anthropic/') and len(messages(requests - 1)) == 3"
-    - text: Nowhere. A failure in the middle of a loop ends the run.
-      when: "not ok"
+  kind: line
+  question: This program sends nothing. Which line stops it?
   explain: |
-    Where luna stopped. The second turn fails three times on luna (one try and two repeats),
-    then goes to sonnet with the same conversation: the question, the call luna asked for, and
-    its result. `lookup ran for Paris` is printed once: a change of model does not start the
-    loop over or run a finished tool again. One thing does start over. Sonnet has never seen
-    this conversation, so nothing of it is in sonnet's provider's cache: the first request
-    after a fallback is read in full.
+    Line 6, the template. Kedi builds its request, estimates it at 14,566 tokens and refuses to
+    send it: for a 32,768-token window the ceiling is 11,468, which is 85% of the window minus
+    16,384 tokens kept for the answer. The estimate counts one token per byte, three to four
+    times the real count for English text, so it errs toward refusing. The check runs before
+    every request, so a program fails at the line whose request is too big, and the error
+    names the setting to change.
 assert:
-  - "requests == 5"
-  - "models == ['openai/gpt-6-luna'] * 4 + ['anthropic/claude-sonnet-5-5']"
-  - "stdout == 'lookup ran for Paris\\n'"
-  - "[m['role'] for m in messages(4)] == ['user', 'tool call', 'tool']"
-  - "continues(1) == 0 and continues(2) == 0 and stops(4) is None"
+  - "requests == 0"
+  - "error_type == 'ModelRequestBudgetError'"
+  - "error_line == 6"
+  - "error.startswith('estimated model request is 14566 tokens, exceeding the safe context ceiling of 11468 tokens for a 32768-token context window')"
+  - "'set context_limit in > settings:' in error"
 variants:
-  - id: no-fallback
-    label: "Remove `> fallback:`"
+  - id: shorter
+    label: Repeat the sentence 100 times instead of 600
     edits:
-      - find: "> fallback: anthropic/claude-sonnet-5-5\n"
+      - find: "* 600"
+        replace: "* 100"
+    explain: |
+      The report is now 1,900 characters, the estimate fits under the ceiling, and the request
+      goes out with the whole report in it.
+    assert:
+      - "requests == 1"
+      - "user(0).count('All checks passed.') == 100"
+      - "ok"
+  - id: default
+    label: "Remove the `> settings:` block"
+    edits:
+      - find: "> settings:\n    context_limit: 32768\n"
         replace: ""
-    answers:
-      - {tool: lookup, args: {city: Paris}}
-      - {fail: 503}
-      - {fail: 503}
-      - {fail: 503}
-    ask:
-      kind: number
-      question: How many requests reach luna before the run fails?
-      of: requests
     explain: |
-      Four: the first turn, then the second turn three times. The run fails with the
-      provider's error, and the work of the first turn is lost with it: the tool ran, and
-      nothing came of its result.
+      Sent. Without the setting Kedi assumes a 200,000-token window, and the same request fits
+      easily. The setting changes only Kedi's check, not the provider's own limit, so set it to
+      the window your model really has.
     assert:
-      - "requests == 4"
-      - "error_type == 'ModelHTTPError'"
-      - "stdout == 'lookup ran for Paris\\n'"
-  - id: first-turn
-    label: Luna fails from the first request on
-    answers:
-      - {fail: 503}
-      - {fail: 503}
-      - {fail: 503}
-      - {tool: lookup, args: {city: Paris}}
-      - {text: Its museums.}
-    ask:
-      kind: choice
-      question: Sonnet takes the first turn and asks for the lookup. Which model gets the second turn?
-      choices:
-        - text: Sonnet. Once a fallback takes over, it keeps the run.
-          when: "models[3:] == ['anthropic/claude-sonnet-5-5'] * 2"
-        - text: Luna. Every request goes to the first model first.
-          when: "models[3:] == ['anthropic/claude-sonnet-5-5', 'openai/gpt-6-luna']"
-        - text: Neither. With no answer from luna there is no call to make.
-          when: "stdout == ''"
-    explain: |
-      Luna. A fallback answers one request, not the rest of the run: the next request tries
-      luna again, and luna, now well, reads a conversation whose tool call another model
-      asked for. Three requests were spent finding out that luna was down, and the tool
-      still ran once.
-    assert:
-      - "requests == 5"
-      - "models == ['openai/gpt-6-luna'] * 3 + ['anthropic/claude-sonnet-5-5', 'openai/gpt-6-luna']"
-      - "stdout == 'lookup ran for Paris\\n'"
-      - "[m['role'] for m in messages(4)] == ['user', 'tool call', 'tool']"
-  - id: no-repeats
-    label: "Set `request_retries: 0` in `> settings:`"
+      - "requests == 1"
+      - "user(0).count('All checks passed.') == 600"
+      - "ok"
+  - id: reference
+    label: "Reference the report with `<<report>>`"
     edits:
-      - find: "> use: lookup\n"
-        replace: "> settings:\n    request_retries: 0\n> use: lookup\n"
-    answers:
-      - {tool: lookup, args: {city: Paris}}
-      - {fail: 503}
-      - {text: Its museums.}
-    ask:
-      kind: number
-      question: How many requests does the run send now?
-      of: requests
+      - find: "Report: <report>"
+        replace: "Report: <<report>>"
     explain: |
-      Three. Luna's failing turn is tried once and handed to sonnet at once. Repeats are worth
-      their requests when failures pass quickly; with a fallback ready, going to it sooner can
-      be cheaper.
+      Still refused, and the estimate grows a little, to 14,625 tokens. A reference moves the
+      report out of the sentence into an attachment, but the attachment travels in the same
+      request, and Kedi counts all of it.
     assert:
-      - "requests == 3"
-      - "models == ['openai/gpt-6-luna'] * 2 + ['anthropic/claude-sonnet-5-5']"
-takeaway: A fallback takes over the conversation where it stands. Finished tool calls are not run again; the new model's provider reads the whole conversation for the first time.
+      - "requests == 0"
+      - "error.startswith('estimated model request is 14625 tokens')"
+  - id: agent
+    label: "Run it as an agent (`> agent: pydantic`)"
+    edits:
+      - find: "> adapter: pydantic"
+        replace: "> agent: pydantic"
+    explain: |
+      Still refused, with a larger estimate: 19,698 tokens. An agent's request also carries its
+      instruction part and the definitions of its artifact tools, and they count like any other
+      text.
+    assert:
+      - "requests == 0"
+      - "error.startswith('estimated model request is 19698 tokens')"
+takeaway: |
+  Kedi checks every request against the context window before sending it, and refuses one
+  that will not fit. `context_limit` tells it the window your model really has.

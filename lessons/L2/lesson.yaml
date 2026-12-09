@@ -1,33 +1,40 @@
 id: L2
 number: 2
-title: Text versus values
-summary: '`<x>` writes text, `<<x>>` attaches a value, and single-backtick Python standing alone keeps one. See which reaches the model, and why Kedi never converts between them for you.'
+title: Procedures, conditions and loops
+summary: A procedure names a piece of program, `> if` branches and `> loop` repeats. See which of them send a request, how many, and which requests go out at the same time.
 intro: |
-  A Kedi program holds two kinds of things: Python values (a number, a list, an image) and
-  the text of the prompts it sends. Kedi keeps a strict line between them, and three forms
-  cross it.
+  Lesson 1 sent one template at a time. A program does more: it names a piece of itself and
+  calls it with different inputs, takes one branch or the other, and repeats. In Kedi these
+  are `@name(...):` procedures, `> if` and `> loop`. This lesson asks one question of each:
+  how many requests does it send?
 
-  - `<x>` writes the *text form* of `x` into the prompt.
-  - `<<x>>` attaches `x` to the request and writes only its ID.
-  - Single-backtick Python keeps a Python value when it stands alone, as the whole right side
-    of a binding (`` [v: list[str]] = `items` ``) or as a procedure argument. Mixed into text,
-    as in a prompt, it writes the text form, like ``<`items`>``.
-
-  Text never becomes a value on its own. The labs show where each form lands in the request,
-  and what happens when text ends up where a value belongs.
-labs: [L2.1, L2.2, L2.5, L2.3, L2.4, L2.6]
+  The first lab writes a prompt once and calls it twice. The second and third show that a
+  condition can be plain Python or a claim the model judges, and the two can look almost the
+  same on the page. The last two run programs the way `kedi FILE` runs them, with Kedi's
+  default concurrency, and count how many requests are in flight at once.
+labs: [L2.1, L2.2, L2.3, L2.4, L2.5]
 reverse:
   lab: L2.2
-  target: spec-text
+  target: claim
   question: This program sent the request shown here. Which one change to the base program did that?
-  explain: Only the image is attached, and the spec's words sit inside the sentence. That is `<spec>`, a substitution, where the base had the reference `<<spec>>`.
+  explain: |
+    Wrapping the expression in `<...>`, with no colon after it, turns it into a claim. Python
+    still evaluates it first, so the model is asked whether `true` is true. Deleting the colon
+    alone fails before anything is sent.
 outro: |
-  `<x>` writes one fixed text form per type, and it is the same text whether `> show:`
-  prints it or a prompt sends it. `<<x>>` attaches the content once per prompt, under the
-  name of the first binding that holds it, never the file name. In a conversation a later
-  reference to a value the replayed turns already hold writes only its ID. A value comes only from single-backtick Python
-  standing alone, and when Kedi can see from the source that text would land where a value
-  belongs, it refuses the program before the first request.
+  A procedure sends nothing until it is called, and every call runs its body again: each
+  template the body reaches is one request.
 
-  The model's answer crosses the same line in the other direction: it arrives as text and has
-  to become a value of your type. Next: what Kedi does when the answer does not fit.
+  A trailing colon keeps a condition in Python: it must give an exact `bool`, and nothing is
+  sent. Without the colon the condition is a claim. Kedi renders it like a template and sends
+  it with its claim instructions and a yes-or-no schema. A `> loop:` claim works the same way,
+  and is rendered and judged again before every iteration: a loop of *n* passes sends *n* + 1
+  claims before its body sends anything.
+
+  Independent calls go out together. You write no operator for it: the dataflow in the program
+  is the plan. A call waits for the values it reads, and a line that needs a value now holds
+  back the calls after it.
+
+  Most of these requests carried a schema: one made from the types you wrote, or the
+  yes-or-no of a claim. Next: what a schema promises, and what Kedi does when the model's
+  answer does not fit it.

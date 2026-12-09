@@ -1,84 +1,88 @@
 id: L5.1
-title: Building the system text
+title: Text never turns into a value
 intro: |
-  Kedi writes the system text of a request from parts. In agent mode this program sends three:
-  your `> instructions:` and two of Kedi's own. One is the template instructions; the other is
-  the artifact instructions, for the tools an agent uses to read large results. Lab L1.4 showed
-  your instructions after the template's. Where does the artifact part go?
+  `[count] = 5` binds the text `5`. The program sends a status prompt and shows the answer,
+  then copies `count` into an `int` and adds one.
 base: |
-  > agent: pydantic
+  > adapter: pydantic
   > model: openai/gpt-6-luna
-  > instructions: Answer as a careful geographer.
-  >> The capital of France is [city].
-  = <city>
+  [count] = 5
+  >> There are <count> open tickets. Write a one-line status as [status].
+  > show: <status>
+  [n: int] = <count>
+  = `n + 1`
 answers:
-  - {city: Paris}
+  - {status: Five tickets are open.}
 predict:
-  kind: order
-  question: This request carries three instruction parts. Put them in the order Kedi sends them.
-  of: "system(0)"
-  labels:
-    template.instructions: Kedi's rules for filling the template
-    profile.instructions: "Your `> instructions:`"
-    artifacts.instructions: Kedi's artifact instructions
+  kind: choice
+  question: What happens when this program runs?
+  choices:
+    - text: It shows the status, then returns `6`.
+      when: "requests == 1 and ok"
+      why: That would need Kedi to turn the text `5` into a number. It never does.
+    - text: "It shows the status, then the `[n: int]` line fails."
+      when: "requests == 1 and stdout != '' and not ok"
+    - text: Nothing is sent and nothing is shown. Kedi refuses the program before it runs.
+      when: "requests == 0 and stdout == '' and error_type == 'KediParseError'"
   explain: |
-    First the template instructions, then yours after `</TemplateInstructions>`, then the
-    artifact instructions. Every part Kedi can send has a fixed place in this order, and no
-    part's text changes from one call to the next with the same profile and tools, so a
-    provider can cache the system text.
+    `<count>` is a substitution, and a substitution is always text. An `int` can never hold
+    text, so Kedi knows from the source alone that line 6 cannot work, and rejects the whole
+    program before line 4 sends its prompt: `The right-hand side is text, which does not match
+    the annotation int`. The editor marks the line as `K-TEXT-INIT`.
 assert:
-  - "system(0) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']"
-  - "'Answer as a careful geographer.' in system_text(0)"
-  - "'<ArtifactInstructions>' in system_text(0)"
-  - "tools(0) == ['read_artifact', 'search_artifacts', 'release_artifact', 'run_artifact_code']"
+  - "requests == 0"
+  - "stdout == ''"
+  - "error_code == 'K-TEXT-INIT'"
+  - "error_line == 6"
+  - "error.startswith('The right-hand side is text, which does not match the annotation int')"
 variants:
-  - id: direct
-    label: "Run it in direct mode (`> adapter: pydantic`)"
+  - id: backtick
+    label: "Copy with backticks: `` [n: int] = `count` ``"
     edits:
-      - find: "> agent: pydantic"
-        replace: "> adapter: pydantic"
+      - find: "[n: int] = <count>"
+        replace: "[n: int] = `count`"
     explain: |
-      Direct mode takes one answer per call, with no loop in which the model could open an
-      artifact, so Kedi leaves the artifact instructions and its four tools out. Your instructions
-      keep their place after the template's.
-    assert: ["system(0) == ['template.instructions', 'profile.instructions']", "tools(0) == []"]
-  - id: no-artifacts
-    label: Turn artifacts off
-    edits:
-      - find: "> agent: pydantic\n"
-        replace: "> agent: pydantic\n> artifacts:\n    enabled: false\n"
-    explain: |
-      The artifact part and the four artifact tools go, and this request now reads exactly like
-      the direct one. The call still runs as an agent: an answer that does not fit goes back to
-      the model once, where direct mode would stop. Kedi attaches the artifact instructions whether
-      or not any value is ever large, so a profile that never meets a large result can save
-      the tokens this way.
-    assert: ["system(0) == ['template.instructions', 'profile.instructions']", "tools(0) == []"]
-  - id: tool
-    label: Offer a tool with `> use:`
-    edits:
-      - find: ">> The capital"
-        replace: "> use: lookup\n>> The capital"
-      - find: "> agent: pydantic\n"
-        replace: "```\ndef lookup(city: str) -> str:\n    \"\"\"Look up facts about a city.\"\"\"\n    return 'Paris is the capital of France.'\n```\n> agent: pydantic\n"
-    explain: |
-      An agent that may call your tools also gets Kedi's tool-call instructions
-      (`<ToolCallInstructions>`): use supplied facts, do not invent tool results. They go after
-      your instructions and before the artifact instructions, and `lookup` joins the four artifact
-      tools.
+      Backticks pass the value itself, so the program is accepted: the prompt goes out and the
+      status is shown. But that value is the text `"5"`, and Kedi does not convert it, so the
+      `[n: int]` line fails when it runs (Kedi's message names no line): `Annotation type
+      mismatch: got str value`.
     assert:
-      - "system(0) == ['template.instructions', 'profile.instructions', 'grounding.instructions', 'artifacts.instructions']"
-      - "'<ToolCallInstructions>' in system_text(0)"
-      - "'lookup' in tools(0) and len(tools(0)) == 5"
-  - id: profile
-    label: Move the instructions into a profile
+      - "requests == 1"
+      - "stdout == 'Five tickets are open.\\n'"
+      - "error == 'Annotation type mismatch: got str value'"
+  - id: untyped
+    label: "Drop the annotation: `[n] = <count>`"
     edits:
-      - find: "> instructions: Answer as a careful geographer.\n"
-        replace: "> profile: geographer:\n    > instructions: Answer as a careful geographer.\n> use: geographer\n"
+      - find: "[n: int] = <count>"
+        replace: "[n] = <count>"
     explain: |
-      A profile is a named bundle of directives, and `> use:` applies them where it stands. The
-      instructions are the same text either way, and they travel in the same
-      `profile.instructions` part, so the request is the same. (On a function or a procedure, as
-      in the tool change, `> use:` offers a tool instead.)
-    assert: ["system(0) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']"]
-takeaway: Kedi builds the system text in a fixed order, the template instructions first and yours next; the mode, the tools and the artifact setting decide which of its own parts follow.
+      Accepted: without an annotation, `n` is simply more text, so nothing on line 6 is wrong.
+      The prompt goes out and the status is shown, and the mistake surfaces only at line 7, in
+      Python: `can only concatenate str (not "int") to str`. The `int` annotation is what lets
+      Kedi catch it before anything is sent.
+    assert:
+      - "requests == 1"
+      - "stdout == 'Five tickets are open.\\n'"
+      - "error_type == 'TypeError'"
+      - "error_line == 7"
+  - id: wrapped
+    label: "Convert inside the substitution: ``[n: int] = <`int(count)`>``"
+    edits:
+      - find: "[n: int] = <count>"
+        replace: "[n: int] = <`int(count)`>"
+    explain: |
+      Still refused. The Python inside makes the number 5, but the angle brackets around it
+      render that number as text again. A lone `<...>` is a substitution like any other.
+    assert: ["error_code == 'K-TEXT-INIT'"]
+  - id: convert
+    label: "Convert in backticks alone: `` [n: int] = `int(count)` ``"
+    edits:
+      - find: "[n: int] = <count>"
+        replace: "[n: int] = `int(count)`"
+    explain: |
+      Single-backtick Python standing alone is the one way to get a value, and here you convert
+      on purpose. The prompt goes out, the status is shown, `n` is 5 and the program returns 6.
+    assert:
+      - "requests == 1"
+      - "value == '6'"
+takeaway: 'A value comes only from single-backtick Python standing alone. Kedi never turns text into a number for you, and when it can see from the source that you asked it to, it refuses before sending anything.'

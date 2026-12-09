@@ -78,13 +78,6 @@ variants:
       - "'Fields a tool fills, not you' in user(0)"
       - "any(m['role'] == 'tool' and m['name'] == 'get_weather' for m in messages(1))"
       - "value == \"Forecast(summary='showers in Ankara on Friday', rain=True)\""
-  - id: space
-    label: "Add a space: `[weather @ get_weather]`"
-    edits:
-      - find: "[weather @get_weather]"
-        replace: "[weather @ get_weather]"
-    explain: Kedi refuses the program before it runs. The `@` belongs to the procedure name, so it has to touch it.
-    assert: ["requests == 0", "error_type == 'KediParseError'", "'right after @' in error"]
   - id: no-use
     label: "Remove `> use: get_weather`"
     edits:

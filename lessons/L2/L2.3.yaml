@@ -1,97 +1,78 @@
 id: L2.3
-title: Text never turns into a value
+title: A loop asks again
 intro: |
-  `[count] = 5` binds the text `5`. The program sends a status prompt and shows the answer,
-  then copies `count` into an `int` and adds one.
+  `> loop:` repeats its body while its condition holds. This condition has no trailing colon,
+  so it is a claim for the model, and the body asks the model to shorten the sentence and
+  writes the result back to `text` with `:=`. The scripted model shortens the sentence twice
+  (`The quick fox jumps over the dog`, then `The fox jumps`) and judges each claim honestly.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  [count] = 5
-  >> There are <count> open tickets. Write a one-line status as [status].
-  > show: <status>
-  [n: int] = <count>
-  = `n + 1`
+  [text] = The quick brown fox jumps over the lazy dog
+  > loop: <text> has more than five words
+    >> Shorten this by a few words: <text> [shorter]
+    [text] := <shorter>
+  = <text>
 answers:
-  - {status: Five tickets are open.}
+  - true
+  - {shorter: The quick fox jumps over the dog}
+  - true
+  - {shorter: The fox jumps}
+  - false
 predict:
-  kind: choice
-  question: What happens when this program runs?
-  choices:
-    - text: It shows the status, then returns `6`.
-      when: "requests == 1 and ok"
-      why: That would need Kedi to turn the text `5` into a number. It never does.
-    - text: "It shows the status, then the `[n: int]` line fails."
-      when: "requests == 1 and stdout != '' and not ok"
-    - text: Nothing is sent and nothing is shown. Kedi refuses the program before it runs.
-      when: "requests == 0 and stdout == '' and error_type == 'KediParseError'"
+  kind: number
+  question: The body runs twice. How many requests does the program send?
+  of: requests
   explain: |
-    `<count>` is a substitution, and a substitution is always text. An `int` can never hold
-    text, so Kedi knows from the source alone that line 6 cannot work, and rejects the whole
-    program before line 4 sends its prompt: `The right-hand side is text, which does not match
-    the annotation int`. The editor marks the line as `K-TEXT-INIT`.
+    Five. Kedi writes the claim again with the current `text` and sends it before every
+    iteration, the one that ends the loop included: three claims, two of them true, and two
+    requests from the body. Each claim is a request of its own, with Kedi's claim instructions
+    and a yes-or-no schema, and none of them sees the others: a loop is not a conversation.
+    A loop that runs *n* times on a claim sends *n* + 1 claims.
 assert:
-  - "requests == 0"
-  - "stdout == ''"
-  - "error_code == 'K-TEXT-INIT'"
-  - "error_line == 6"
-  - "error.startswith('The right-hand side is text, which does not match the annotation int')"
+  - "requests == 5"
+  - "value == \"'The fox jumps'\""
+  - "[user(i) for i in (0, 2, 4)] == ['Claim: The quick brown fox jumps over the lazy dog has more than five words', 'Claim: The quick fox jumps over the dog has more than five words', 'Claim: The fox jumps has more than five words']"
+  - "all(system(i) == ['runtime.claim'] and len(messages(i)) == 1 for i in (0, 2, 4))"
 variants:
-  - id: backtick
-    label: "Copy with backticks: `` [n: int] = `count` ``"
+  - id: python
+    label: "Count the words in Python: `` > loop: `len(text.split()) > 5`: ``"
     edits:
-      - find: "[n: int] = <count>"
-        replace: "[n: int] = `count`"
+      - find: "> loop: <text> has more than five words"
+        replace: "> loop: `len(text.split()) > 5`:"
+    answers:
+      - {shorter: The quick fox jumps over the dog}
+      - {shorter: The fox jumps}
+    ask:
+      kind: number
+      question: How many requests does the program send now?
+      of: requests
     explain: |
-      Backticks pass the value itself, so the program is accepted: the prompt goes out and the
-      status is shown. But that value is the text `"5"`, and Kedi does not convert it, so the
-      `[n: int]` line fails when it runs (Kedi's message names no line): `Annotation type
-      mismatch: got str value`.
+      Two, both from the body. The trailing colon keeps the condition in Python, which can
+      count words exactly and for nothing. A claim is for what your program cannot compute,
+      and in a loop its cost is paid on every pass.
+    assert:
+      - "requests == 2"
+      - "value == \"'The fox jumps'\""
+  - id: false-first
+    label: The model judges the first claim false
+    answers:
+      - false
+    ask:
+      kind: choice
+      question: What does the program return?
+      choices:
+        - text: The sentence as it was. The body never ran.
+          when: "requests == 1 and 'lazy dog' in value"
+        - text: The sentence shortened once. A loop runs its body before it checks.
+          when: "requests > 1"
+        - text: An error. A claim that fails stops the program.
+          when: "not ok"
+    explain: |
+      The sentence as it was, after one request. The condition comes first, so a false claim
+      means no pass at all. Nine words are more than five, and a real model may still say no:
+      a claim is a judgment, and the program goes where the judgment sends it.
     assert:
       - "requests == 1"
-      - "stdout == 'Five tickets are open.\\n'"
-      - "error == 'Annotation type mismatch: got str value'"
-  - id: untyped
-    label: "Drop the annotation: `[n] = <count>`"
-    edits:
-      - find: "[n: int] = <count>"
-        replace: "[n] = <count>"
-    explain: |
-      Accepted: without an annotation, `n` is simply more text, so nothing on line 6 is wrong.
-      The prompt goes out and the status is shown, and the mistake surfaces only at line 7, in
-      Python: `can only concatenate str (not "int") to str`. The `int` annotation is what lets
-      Kedi catch it before anything is sent.
-    assert:
-      - "requests == 1"
-      - "stdout == 'Five tickets are open.\\n'"
-      - "error_type == 'TypeError'"
-      - "error_line == 7"
-  - id: typed-count
-    label: "Bind `count` as an `int`: `` [count: int] = `5` ``"
-    edits:
-      - find: "[count] = 5"
-        replace: "[count: int] = `5`"
-    explain: |
-      The same refusal. `count` now holds the number 5, but `<count>` still renders it as text,
-      and Kedi judges the line by its form, not by what the variable holds.
-    assert: ["error_code == 'K-TEXT-INIT'"]
-  - id: wrapped
-    label: "Convert inside the substitution: ``[n: int] = <`int(count)`>``"
-    edits:
-      - find: "[n: int] = <count>"
-        replace: "[n: int] = <`int(count)`>"
-    explain: |
-      Still refused. The Python inside makes the number 5, but the angle brackets around it
-      render that number as text again. A lone `<...>` is a substitution like any other.
-    assert: ["error_code == 'K-TEXT-INIT'"]
-  - id: convert
-    label: "Convert in backticks alone: `` [n: int] = `int(count)` ``"
-    edits:
-      - find: "[n: int] = <count>"
-        replace: "[n: int] = `int(count)`"
-    explain: |
-      Single-backtick Python standing alone is the one way to get a value, and here you convert
-      on purpose. The prompt goes out, the status is shown, `n` is 5 and the program returns 6.
-    assert:
-      - "requests == 1"
-      - "value == '6'"
-takeaway: 'A value comes only from single-backtick Python standing alone. Kedi never turns text into a number for you, and when it can see from the source that you asked it to, it refuses before sending anything.'
+      - "value == \"'The quick brown fox jumps over the lazy dog'\""
+takeaway: A loop on a claim asks the model before every pass, so each pass costs a request before its body sends anything. Keep a condition in Python when Python can decide it.

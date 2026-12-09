@@ -16,9 +16,9 @@ predict:
   choices:
     - text: None. The prompt is the whole message.
       when: "system(0) == []"
-    - text: Kedi's template instructions.
+    - text: "Kedi's rules for filling a template (`template.instructions`)."
       when: "system(0) == ['template.instructions']"
-    - text: Template and claim instructions.
+    - text: "Two parts: Kedi's rules for filling a template, and one more for the question."
       when: "len(system(0)) == 2"
   explain: |
     `<<` is a raw ask: the text after it is the message, as written. The type still matters, but
@@ -32,7 +32,7 @@ variants:
     edits:
       - find: "[count: int] << How many sides has a triangle?"
         replace: ">> A triangle has [count: int] sides."
-    explain: A template with a field brings Kedi's template instructions, and the message becomes a field list plus the template string.
+    explain: "A template with a field brings Kedi's rules for filling a template: a fixed text of Kedi's own, the same for every template. Your sentence is not in it. It travels in the message, as a field list plus the template string."
     assert: ["system(0) == ['template.instructions']"]
   - id: text
     label: Drop the type
@@ -70,4 +70,4 @@ variants:
       - "system(0) == []"
       - "user(0) == 'How many sides has a triangle?'"
       - "value == '[3]'"
-takeaway: '`<<` sends your words as they are; `>>` with fields sends Kedi''s template contract. The type decides the schema either way.'
+takeaway: '`<<` sends your words as they are; `>>` with fields also sends Kedi''s fixed rules for filling a template; your sentence travels in the message. The type decides the schema either way.'

@@ -1,99 +1,86 @@
 id: L4.1
-title: The trailing colon
+title: Building the system text
 intro: |
-  `> if:` picks a branch, and `> else:` runs when its condition does not hold. The condition
-  here is a Python expression in backticks, with a colon after it. Who decides which branch
-  runs?
+  Kedi writes the system text of a request from parts. In agent mode this program sends three:
+  your `> instructions:` and two of Kedi's own. One is the rules for filling a template, a
+  fixed text that says nothing about this template; the other is the artifact instructions,
+  for the tools an agent uses to read large results. Lab L1.4 showed your instructions after
+  the filling rules. Where does the artifact part go?
 base: |
-  > adapter: pydantic
+  > agent: pydantic
   > model: openai/gpt-6-luna
-  [city] = Ankara
-  [population: int] = `5_800_000`
-  [minimum: int] = `5_000_000`
-  > if: `population > minimum`:
-    = <city> is a major city.
-  > else:
-    = <city> is a smaller city.
+  > instructions: Answer as a careful geographer.
+  >> The capital of France is [city].
+  = <city>
 answers:
-  - true
+  - {city: Paris}
 predict:
-  kind: choice
-  question: How many requests does this program send to the model?
-  choices:
-    - text: None. Python evaluates the condition.
-      when: "requests == 0"
-    - text: One. The model checks the condition.
-      when: "requests == 1"
-      why: Only a condition without the trailing colon goes to the model.
-    - text: Two. One for the condition, one for the branch that runs.
-      when: "requests == 2"
-      why: "A branch that only returns text (`= ...`) never asks a model anything."
+  kind: order
+  question: This request carries three instruction parts. Put them in the order Kedi sends them.
+  of: "system(0)"
+  labels:
+    template.instructions: Kedi's rules for filling a template (fixed text)
+    profile.instructions: "Your `> instructions:`"
+    artifacts.instructions: Kedi's artifact instructions
   explain: |
-    The colon after the backticks makes the condition deterministic: Python evaluates
-    `population > minimum` once, gets `True`, and only the first branch runs. The condition must
-    be an exact `bool`, and no model is involved, so nothing is sent.
+    First Kedi's filling rules, then yours after `</TemplateInstructions>`, then the artifact
+    instructions. Every part Kedi can send has a fixed place in this order, and no part's text
+    changes from one call to the next with the same profile and tools, so a provider can
+    cache the system text. The sentence of the template is in none of these parts: it is the
+    user message, and comes after all of them.
 assert:
-  - "requests == 0"
-  - "value == \"'Ankara is a major city.'\""
+  - "system(0) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']"
+  - "'Answer as a careful geographer.' in system_text(0)"
+  - "'<ArtifactInstructions>' in system_text(0)"
+  - "tools(0) == ['read_artifact', 'search_artifacts', 'release_artifact', 'run_artifact_code']"
 variants:
-  - id: no-colon
-    label: Delete the trailing colon
+  - id: direct
+    label: "Run it in direct mode (`> adapter: pydantic`)"
     edits:
-      - find: "> if: `population > minimum`:"
-        replace: "> if: `population > minimum`"
+      - find: "> agent: pydantic"
+        replace: "> adapter: pydantic"
     explain: |
-      Without the colon the condition is a claim for the model, and a claim cannot hold a bare
-      backtick expression: Kedi needs `<...>` around it to know where its value goes in the
-      sentence. Kedi refuses the program before it runs.
-    assert:
-      - "requests == 0"
-      - "error_type == 'KediParseError'"
-      - "error_line == 6"
-  - id: claim
-    label: Swap the colon for `<...>` around the expression
+      Direct mode takes one answer per call, with no loop in which the model could open an
+      artifact, so Kedi leaves the artifact instructions and its four tools out. Your instructions
+      keep their place after the filling rules.
+    assert: ["system(0) == ['template.instructions', 'profile.instructions']", "tools(0) == []"]
+  - id: no-artifacts
+    label: Turn artifacts off
     edits:
-      - find: "> if: `population > minimum`:"
-        replace: "> if: <`population > minimum`>"
+      - find: "> agent: pydantic\n"
+        replace: "> agent: pydantic\n> artifacts:\n    enabled: false\n"
     explain: |
-      Now the condition is a claim, and Kedi renders it like any template: Python runs first, so
-      the model reads `Claim: true` under Kedi's claim instructions and must answer with a
-      boolean. The branch is the same, but a request was spent on judging the word `true`.
-    assert:
-      - "requests == 1"
-      - "system(0) == ['runtime.claim']"
-      - "user(0) == 'Claim: true'"
-      - "schema(0)['type'] == 'boolean'"
-      - "value == \"'Ankara is a major city.'\""
-  - id: prose
-    label: Write the condition as a sentence
+      The artifact part and the four artifact tools go, and this request now reads exactly like
+      the direct one. The call still runs as an agent: an answer that does not fit goes back to
+      the model once, where direct mode would stop. Kedi attaches the artifact instructions whether
+      or not any value is ever large, so a profile that never meets a large result can save
+      the tokens this way.
+    assert: ["system(0) == ['template.instructions', 'profile.instructions']", "tools(0) == []"]
+  - id: tool
+    label: Offer a tool with `> use:`
     edits:
-      - find: "> if: `population > minimum`:"
-        replace: "> if: <city> has more than <`minimum`> residents"
+      - find: ">> The capital"
+        replace: "> use: lookup\n>> The capital"
+      - find: "> agent: pydantic\n"
+        replace: "```\ndef lookup(city: str) -> str:\n    \"\"\"Look up facts about a city.\"\"\"\n    return 'Paris is the capital of France.'\n```\n> agent: pydantic\n"
     explain: |
-      A claim is for what your data cannot decide. The model reads
-      `Claim: Ankara has more than 5000000 residents` (``<`minimum`>`` renders the number) and
-      Kedi's instructions: weigh the current context first, then tools, then what it reliably
-      knows, and return false if the claim is contradicted or unknown. `population` plays no
-      part now.
+      An agent that may call your tools also gets Kedi's tool-call instructions
+      (`<ToolCallInstructions>`): use supplied facts, do not invent tool results. They go after
+      your instructions and before the artifact instructions, and `lookup` joins the four artifact
+      tools.
     assert:
-      - "requests == 1"
-      - "system(0) == ['runtime.claim']"
-      - "user(0) == 'Claim: Ankara has more than 5000000 residents'"
-      - "'return false if it is contradicted or you do not know' in system_text(0)"
-  - id: not-bool
-    label: Test `population` itself
+      - "system(0) == ['template.instructions', 'profile.instructions', 'grounding.instructions', 'artifacts.instructions']"
+      - "'<ToolCallInstructions>' in system_text(0)"
+      - "'lookup' in tools(0) and len(tools(0)) == 5"
+  - id: profile
+    label: Move the instructions into a profile
     edits:
-      - find: "> if: `population > minimum`:"
-        replace: "> if: `population`:"
+      - find: "> instructions: Answer as a careful geographer.\n"
+        replace: "> profile: geographer:\n    > instructions: Answer as a careful geographer.\n> use: geographer\n"
     explain: |
-      Kedi does not apply truthiness to numbers, strings or lists. `5800000` is an `int`, not
-      `True`, so the condition fails when it runs, before either branch and before any request.
-      Write the comparison you mean.
-    assert:
-      - "requests == 0"
-      - "error_type == 'TypeError'"
-      - "'must return an exact bool; received int' in error"
-      - "error_line == 6"
-takeaway: |
-  A trailing colon keeps a condition in Python, with nothing sent. Without it the condition is
-  a claim the model judges, so save claims for what your program cannot compute.
+      A profile is a named bundle of directives, and `> use:` applies them where it stands. The
+      instructions are the same text either way, and they travel in the same
+      `profile.instructions` part, so the request is the same. (On a function or a procedure, as
+      in the tool change, `> use:` offers a tool instead.)
+    assert: ["system(0) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']"]
+takeaway: Kedi builds the system text in a fixed order, its rules for filling a template first and yours next; the mode, the tools and the artifact setting decide which of its own parts follow.

@@ -1,75 +1,115 @@
 id: L4.4
-title: One call per item
-parallel: true
+title: The same template, another input
 intro: |
-  `> loop [city]:` runs its body once per city, and the body asks the model one question. The
-  `> map:` clause after the loop is where each pass uses its answer: here it appends the river
-  to a list. This lab runs the program the way `kedi FILE` does, and counts how many requests
-  are in flight at the same moment.
+  This program sets instructions once and calls one procedure twice. The instructions are the
+  same for both calls and so is the template; only the city differs. A request carries three
+  texts: Kedi's rules for filling a template, your instructions, and the sentence you wrote
+  with the city in it. Which of them comes first decides how much of the second request
+  repeats the first.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  [cities: list[str]] = `['Paris', 'Rome', 'Madrid']`
-  [rivers: list[str]] = `[]`
-  > loop [city]: `cities`:
+  > instructions: Answer as a careful geographer. Prefer official names.
+  @river(city) -> str:
     >> The river that runs through <city> is [river].
-  > map:
-    `rivers.append(river)`
-  = `sorted(rivers)`
+    = <river>
+  [a] = <river(Paris)>
+  [b] = <river(Rome)>
+  = <a>, <b>
 answers:
-  - {for: Paris, river: the Seine}
-  - {for: Rome, river: the Tiber}
-  - {for: Madrid, river: the Manzanares}
+  - {river: the Seine}
+  - {river: the Tiber}
 predict:
-  kind: number
-  question: Three requests go out. At most, how many are in flight at the same moment?
-  of: max_in_flight
+  kind: choice
+  question: Request 2 asks about Rome. Read from its start, where does it first differ from request 1?
+  choices:
+    - text: At its very start. The sentence I wrote comes first, and the city is in it.
+      when: "kept(1) == 0"
+      why: "What comes first is `template.instructions`: Kedi's fixed rules for filling any template. The sentence you wrote is not part of it."
+    - text: In the system text. My instructions come after my sentence, so they move with it.
+      when: "stops(1) == 'instructions'"
+      why: Your sentence is not in the system text at all. Your instructions are the same text in both requests, and nothing before them changes either.
+    - text: In the user message, the last thing in the request. Everything before it repeats.
+      when: "stops(1) == 'messages' and kept(1) == size(1, 'system') + size(1, 'schema')"
   explain: |
-    Three. Kedi first walks the list and starts every pass's request, then runs one `> map:`
-    continuation for each answer as it arrives. No pass reads another's answer, so nothing
-    makes one wait. The three requests take about as long as one; the program returns
-    `sorted(rivers)` because answers may arrive in any order.
+    In the user message. The system text has two parts. `template.instructions` is Kedi's own
+    text: the rules for filling a template, the same 938 characters for every template in
+    every program. Your instructions follow it. The sentence you wrote, with `Rome` in place
+    of `<city>`, is not an instruction at all: it travels in the user message, after both.
+
+    So request 2 repeats request 1's answer schema and its whole system text, 1,296 of its
+    1,445 characters, and a provider's cache can reuse that start. A template called with
+    many inputs keeps your instructions inside the part that repeats.
 assert:
-  - "requests == 3 and max_in_flight == 3"
-  - "value == \"['the Manzanares', 'the Seine', 'the Tiber']\""
+  - "requests == 2"
+  - "system(0) == ['template.instructions', 'profile.instructions'] and system(1) == system(0)"
+  - "system_text(0) == system_text(1) and size(0, 'system') == 992 and size(0, 'system') - 54 == 938"
+  - "kept(1) == 1296 and size(1) == 1445 and stops(1) == 'messages'"
+  - "'through Paris is [river].' in user(0) and 'through Rome is [river].' in user(1)"
 variants:
-  - id: in-body
-    label: "Use the answer inside the loop's body, with no `> map:`"
+  - id: in-instructions
+    label: Name the city in the instructions
     edits:
-      - find: "> map:\n  `rivers.append(river)`\n"
-        replace: "  [kept] = <river>\n  `rivers.append(kept)`\n"
-    ask:
-      kind: number
-      question: At most, how many requests are in flight at the same moment now?
-      of: max_in_flight
-    explain: |
-      One. A loop runs its passes in order, and each pass now needs its own answer before it
-      can finish, so the next pass cannot start: three requests, one after another. `> map:`
-      is what separates asking from using, and that separation is what lets the asking
-      overlap.
-    assert:
-      - "requests == 3 and max_in_flight == 1"
-  - id: fewer
-    label: "Ask about two cities: `['Paris', 'Rome']`"
-    edits:
-      - find: "`['Paris', 'Rome', 'Madrid']`"
-        replace: "`['Paris', 'Rome']`"
-    answers:
-      - {for: Paris, river: the Seine}
-      - {for: Rome, river: the Tiber}
+      - find: "> instructions: Answer as a careful geographer. Prefer official names.\n@river(city) -> str:\n"
+        replace: "@river(city) -> str:\n  > instructions: Answer as a careful geographer of <city>. Prefer official names.\n"
     ask:
       kind: choice
-      question: The second request has the same instructions as the first. Does it repeat them, as far as a provider's cache is concerned?
+      question: The instructions now hold the city too. Where does request 2 first differ from request 1?
       choices:
-        - text: Yes. Identical instructions are always reusable.
-          when: "any(kept(i) > 0 for i in range(requests))"
-        - text: No. The two were sent together, so neither was there for the other to repeat.
-          when: "all(kept(i) == 0 for i in range(requests))"
+        - text: Still in the user message.
+          when: "stops(1) == 'messages'"
+        - text: In the instructions, before the first message.
+          when: "stops(1) == 'instructions'"
     explain: |
-      No. A cache holds what a provider has finished reading, and these two requests left at
-      the same moment. Requests sent together each pay for the whole of their shared start.
-      When that start is long, some programs send one request first and the rest after it.
-    assert:
-      - "requests == 2 and max_in_flight == 2"
-      - "all(kept(i) == 0 for i in range(requests))"
-takeaway: A loop with `> map:` starts every pass's request before it uses any answer, so the requests overlap. Using an answer inside the body makes the passes wait for one another.
+      In the instructions. They now change with every call, so the repeated start ends inside
+      the system text, and nothing after that point can be reused, however alike the rest is.
+      Text that changes from call to call belongs at the end of a request; text that stays
+      the same belongs at its start.
+    assert: ["stops(1) == 'instructions' and system_text(0) != system_text(1)"]
+  - id: other-field
+    label: "Ask about Rome with a template of its own, `[tiber]`"
+    edits:
+      - find: "[b] = <river(Rome)>\n= <a>, <b>"
+        replace: ">> The river that runs through Rome is [tiber].\n= <a>, <tiber>"
+    answers:
+      - {river: the Seine}
+      - {tiber: the Tiber}
+    ask:
+      kind: choice
+      question: The sentence reads the same as before, and the system text is the same. Does request 2 still start like request 1?
+      choices:
+        - text: Yes. Only the field's name changed.
+          when: "kept(1) > 0"
+        - text: No. The field's name is in the answer schema, and that differs.
+          when: "stops(1) == 'answer schema' and system_text(0) == system_text(1)"
+    explain: |
+      No. A field's name is a property of the answer schema. A provider reads the tools and
+      the answer schema first, then the system text, then the messages, so the two requests differ before their instructions begin.
+      Another reason to call one procedure many times: its calls share a schema as well as a
+      sentence.
+    assert: ["stops(1) == 'answer schema' and kept(1) == 0"]
+  - id: raw-ask
+    label: "Ask about Rome with `<<` instead"
+    edits:
+      - find: "[b] = <river(Rome)>"
+        replace: "[b] << Which river runs through Rome?"
+    answers:
+      - {river: the Seine}
+      - {text: the Tiber}
+    ask:
+      kind: choice
+      question: Which instruction parts does request 2 carry?
+      choices:
+        - text: The same two as request 1.
+          when: "system(1) == system(0)"
+        - text: Only your instructions.
+          when: "system(1) == ['profile.instructions']"
+        - text: None.
+          when: "system(1) == []"
+    explain: |
+      Only yours. A `<<` ask has no fields to fill, so Kedi sends no filling rules with it, and
+      its system text begins with your instructions, where a template's begins with the rules.
+      A template and a `<<` ask under the same instructions therefore start differently; calls
+      of the same kind are the ones that share a start.
+    assert: ["system(1) == ['profile.instructions'] and kept(1) == 0"]
+takeaway: The system text holds what does not change, Kedi's filling rules and then your instructions; your template's sentence and its inputs travel in the user message, after it. The same template with another input repeats everything before that message, the answer schema included.

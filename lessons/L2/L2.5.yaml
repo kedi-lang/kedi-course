@@ -1,95 +1,70 @@
 id: L2.5
-title: An attachment in a conversation
+title: One call per item
+parallel: true
 intro: |
-  `<<cat>>` attaches the image and writes its ID in the sentence, as in lab L2.2. This program
-  asks two questions about the same image, in one conversation. The model answers `A cat.` and
-  `Black.`
+  `> loop [city]:` runs its body once per city, and the body asks the model one question. The
+  `> map:` clause after the loop is where each pass uses its answer: here it appends the river
+  to a list. This lab runs the program the way `kedi FILE` does, and counts how many requests
+  are in flight at the same moment.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  > import: media
-  > history: enabled
-  [cat: Image] = `image("cat.png")`
-  [kind] << What animal is in <<cat>>?
-  [color] << What color is <<cat>>?
-  = <kind> <color>
+  [cities: list[str]] = `['Paris', 'Rome', 'Madrid']`
+  [rivers: list[str]] = `[]`
+  > loop [city]: `cities`:
+    >> The river that runs through <city> is [river].
+  > map:
+    `rivers.append(river)`
+  = `sorted(rivers)`
 answers:
-  - {text: A cat.}
-  - {text: Black.}
+  - {for: Paris, river: the Seine}
+  - {for: Rome, river: the Tiber}
+  - {for: Madrid, river: the Manzanares}
 predict:
   kind: number
-  question: Two requests go out. Counting both, how many times is the image attached?
-  of: "sum(text.count('<image id=') for text in users())"
+  question: Three requests go out. At most, how many are in flight at the same moment?
+  of: max_in_flight
   explain: |
-    Twice: once in each request, and both times in the first question. The second request
-    replays that question with its attachment, and the new question only writes the ID,
-    `What color is cat?`. Kedi does not attach a value again when the conversation it replays
-    already holds it under the same ID. The image is still sent with every request of the
-    conversation, as part of the start that repeats, and that start is what a provider's cache
-    can reuse.
+    Three. Kedi first walks the list and starts every pass's request, then runs one `> map:`
+    continuation for each answer as it arrives. No pass reads another's answer, so nothing
+    makes one wait. The three requests take about as long as one; the program returns
+    `sorted(rivers)` because answers may arrive in any order.
 assert:
-  - "requests == 2"
-  - "[m['text'].count('<image id=') for m in messages(1)] == [1, 0, 0]"
-  - "messages(1)[2]['text'] == 'What color is cat?'"
-  - "continues(1) == 0"
+  - "requests == 3 and max_in_flight == 3"
+  - "value == \"['the Manzanares', 'the Seine', 'the Tiber']\""
 variants:
-  - id: no-history
-    label: "Remove `> history: enabled`"
+  - id: in-body
+    label: "Use the answer inside the loop's body, with no `> map:`"
     edits:
-      - find: "> history: enabled\n"
-        replace: ""
-    ask:
-      kind: choice
-      question: Where is the image in the second request now?
-      choices:
-        - text: Nowhere. The model saw it in the first request.
-          when: "not any('<image id=' in m['text'] for m in messages(1))"
-        - text: Attached to the second question. Nothing is replayed, so nothing holds it.
-          when: "len(messages(1)) == 1 and '<image id=' in messages(1)[0]['text']"
-        - text: In the replayed first question, as before.
-          when: "len(messages(1)) == 3"
-    explain: |
-      Attached to the second question. Without history each ask is a conversation of its own,
-      so each one has to bring the image itself. The two requests now differ from their first
-      message on, and neither is the start of the other.
-    assert:
-      - "len(messages(1)) == 1"
-      - "messages(1)[0]['text'].count('<image id=') == 1"
-      - "kept(1) == 0"
-  - id: other-image
-    label: "Ask the second question about another image, `cat2.png`"
-    edits:
-      - find: "[color] << What color is <<cat>>?"
-        replace: "[other: Image] = `image(\"cat2.png\")`\n[color] << What color is <<other>>?"
+      - find: "> map:\n  `rivers.append(river)`\n"
+        replace: "  [kept] = <river>\n  `rivers.append(kept)`\n"
     ask:
       kind: number
-      question: How many images does the second request carry?
-      of: "sum(m['text'].count('<image id=') for m in messages(1))"
+      question: At most, how many requests are in flight at the same moment now?
+      of: max_in_flight
     explain: |
-      Two: the first image in the replayed question, and the new one attached to the new
-      question under its own ID. A conversation keeps every attachment it has shown, so each
-      new image makes every later request larger.
+      One. A loop runs its passes in order, and each pass now needs its own answer before it
+      can finish, so the next pass cannot start: three requests, one after another. `> map:`
+      is what separates asking from using, and that separation is what lets the asking
+      overlap.
     assert:
-      - "[m['text'].count('<image id=') for m in messages(1)] == [1, 0, 1]"
-      - "'<image id=\"other\"' in messages(1)[2]['text']"
-  - id: text-id
-    label: "Write only the name the second time: `What color is cat?`"
+      - "requests == 3 and max_in_flight == 1"
+  - id: fewer
+    label: "Ask about two cities: `['Paris', 'Rome']`"
     edits:
-      - find: "[color] << What color is <<cat>>?"
-        replace: "[color] << What color is cat?"
+      - find: "`['Paris', 'Rome', 'Madrid']`"
+        replace: "`['Paris', 'Rome']`"
+    answers:
+      - {for: Paris, river: the Seine}
+      - {for: Rome, river: the Tiber}
     ask:
-      kind: choice
-      question: Does the second request change?
-      choices:
-        - text: "Yes. Without `<<cat>>` the image is gone from it."
-          when: "not any('<image id=' in m['text'] for m in messages(1))"
-        - text: "No. It is the same request, word for word."
-          when: "[m['text'] for m in messages(1)] == [m['text'] for m in was['messages'](1)]"
+      kind: number
+      question: At most, how many requests are in flight at the same moment now?
+      of: max_in_flight
     explain: |
-      The same request. The reference had nothing left to attach, so all it added was the
-      word `cat`. What differs is the program: `<<cat>>` says the question is about that
-      value and would attach it wherever the conversation did not hold it, and the plain word
-      relies on the reader to know.
+      Two. The loop starts one request per item, so the list's length is the number in flight.
+      Requests that leave together cannot build on one another: each is sent whole, and none
+      has an answer the others could read.
     assert:
-      - "[m['text'] for m in messages(1)] == [m['text'] for m in was['messages'](1)]"
-takeaway: In a conversation an attachment is sent where it was first referenced and replayed from there. A later reference to the same value writes only its ID.
+      - "requests == 2 and max_in_flight == 2"
+takeaway: A loop with `> map:` starts every pass's request before it uses any answer, so the requests overlap. Using an answer inside the body makes the passes wait for one another.

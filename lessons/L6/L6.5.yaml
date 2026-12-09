@@ -1,147 +1,128 @@
 id: L6.5
-title: Every turn sends it all again
+title: A result too big to send
 intro: |
-  An agent's loop is short to describe: the model answers; if the answer asks for a tool, Kedi
-  runs it, adds the result to the conversation and asks again; when the answer asks for
-  nothing more, the loop ends. Here the scripted model looks up Paris, then Rome, one call per
-  answer, then gives its comparison. The model keeps nothing between requests, so watch what
-  each request has to carry.
+  `read_log` returns a log of 800 lines, 6,412 characters; only the last line reports an error.
+  An agent reads every tool result, and lab L6.3 showed that it then carries the result in
+  every later request. Kedi's artifacts are for results too large for that. A result counts as
+  large from 100kb by default; this program sets the threshold to 1kb so that a short log
+  qualifies. The scripted model calls `read_log`, then asks `read_artifact` for the lines that
+  contain `ERROR`, then answers.
 base: |
+  ```
+  import kedi
+
+  @kedi.tool(risk="read_only")
+  def read_log(name: str) -> str:
+      """Read a log file."""
+      lines = [f"{n:04d} ok" for n in range(1, 800)]
+      return "\n".join(lines + ["0800 ERROR disk full"])
+  ```
   > agent: pydantic
   > model: openai/gpt-6-luna
-  @lookup(city: str) -> str:
-    > tool:
-      risk: read_only
-      description: Look up facts about a city.
-    = facts about <city>
-  > use: lookup
-  [answer] << Compare Paris and Rome.
-  = <answer>
+  > artifacts:
+      threshold: 1kb
+  > use: read_log
+  [verdict] << Is app.log clean?
+  = <verdict>
 answers:
-  - {tool: lookup, args: {city: Paris}}
-  - {tool: lookup, args: {city: Rome}}
-  - {text: Both are capitals.}
+  - {tool: read_log, args: {name: app.log}}
+  - {tool: read_artifact, args: {ref_id: tool_call_result_1, pattern: ERROR}}
+  - {text: No. Line 800 reports a full disk.}
 predict:
   kind: choice
-  question: The third request brings the model Rome's facts. What else is in it?
+  question: "What does the model receive as the result of `read_log`?"
   choices:
-    - text: Nothing else. The model already has the question and Paris's facts from before.
-      when: "len(messages(2)) == 1"
-      why: A model keeps nothing between requests. What it is to know, it is sent.
-    - text: The question and both calls with their results, but not the instructions or the tools, which went out with request 1.
-      when: "len(messages(2)) == 5 and size(2, 'tools') == 0"
-    - text: "All of request 2, down to the instructions and every tool, and then Rome's call and its result."
-      when: "continues(2) == 1 and size(2, 'tools') == size(0, 'tools')"
+    - text: The whole log, all 800 lines.
+      when: "any(m['role'] == 'tool' and m['name'] == 'read_log' and len(m['text']) > 6000 for m in messages(1))"
+    - text: A short note that names the stored log and shows its first lines. The log itself stays in the program.
+      when: "any(m['role'] == 'tool' and m['name'] == 'read_log' and 'ref_id' in m['text'] and len(m['text']) < 3000 for m in messages(1))"
+    - text: Nothing. Kedi stops the run, because the result is over the threshold.
+      when: "not ok"
   explain: |
-    All of it. Request 3 is request 2 plus two messages, and request 2 is request 1 plus two
-    messages: instructions, five tool definitions, the question, then each call and its result
-    in order. Three requests carry 16,561 characters to bring back three short answers, and
-    11,008 of those are a repeat of the request before. That repeat is why an agent's cost
-    grows with every turn, and it is also exactly what a provider's cache can reuse: each
-    request starts with the whole of the one before it.
+    A reference. In place of 6,412 characters the model gets 2,150: an id
+    (`tool_call_result_1`), the kind and size of the value, a preview of its first 1,200
+    characters, and a hint on how to read more. The log stays in the program. The model then
+    asks `read_artifact` for the lines that contain `ERROR` and gets back 196 characters, the
+    one line and its neighbours. That read costs a request, so the run takes three, and none
+    of them carries the log. This is what the artifact contract on every agent request is
+    for: its four tools are how a model reads a value it was not sent.
 assert:
   - "requests == 3"
-  - "[size(i) for i in range(3)] == [5487, 5521, 5553]"
-  - "sent == 16561"
-  - "continues(1) == 0 and continues(2) == 1"
-  - "kept(1) + kept(2) == 11008"
-  - "[m['role'] for m in messages(2)] == ['user', 'tool call', 'tool', 'tool call', 'tool']"
-  - "tool_text(0, 'lookup') == 'Look up facts about a city.'"
+  - "value == \"'No. Line 800 reports a full disk.'\""
+  - "[len(m['text']) for m in messages(1) if m['role'] == 'tool'] == [2150]"
+  - "any(m['role'] == 'tool' and m['name'] == 'read_artifact' and '0800 ERROR disk full' in m['text'] and len(m['text']) == 196 for m in messages(2))"
+  - "max(size(i, 'messages') for i in range(requests)) < 3000"
 variants:
-  - id: together
-    label: The model asks for both lookups in one answer
+  - id: "off"
+    label: Turn artifacts off
+    edits:
+      - find: "> artifacts:\n    threshold: 1kb\n"
+        replace: "> artifacts:\n    enabled: false\n"
     answers:
-      - calls:
-          - {tool: lookup, args: {city: Paris}}
-          - {tool: lookup, args: {city: Rome}}
-      - {text: Both are capitals.}
+      - {tool: read_log, args: {name: app.log}}
+      - {text: No. Line 800 reports a full disk.}
     ask:
       kind: number
       question: How many requests does the run send now?
       of: requests
     explain: |
-      Two. A model may ask for several calls in one answer; Kedi runs them all, and the next
-      request carries both results. The loop has one turn fewer, so the conversation is sent
-      twice, not three times: 11,040 characters in place of 16,561. Calls that do not depend on
-      each other are cheaper asked for together.
+      Two, one fewer: the whole log is the tool's result now, so the model can answer at once.
+      The price is in the request. Its messages hold 6,448 characters where the reference took
+      2,186, and an agent that went on working would send those 6,412 characters of log again
+      on every later turn. Turn artifacts off only where results are known to be small.
     assert:
       - "requests == 2"
-      - "sent == 11040"
-      - "[m['role'] for m in messages(1)] == ['user', 'tool call', 'tool call', 'tool', 'tool']"
-  - id: no-artifacts
-    label: Turn artifacts off
+      - "size(1, 'messages') == 6448"
+      - "tools(0) == ['read_log']"
+  - id: default
+    label: "Remove the `> artifacts:` block, which leaves the default threshold of 100kb"
     edits:
-      - find: "> use: lookup\n"
-        replace: "> artifacts:\n    enabled: false\n> use: lookup\n"
+      - find: "> artifacts:\n    threshold: 1kb\n"
+        replace: ""
+    answers:
+      - {tool: read_log, args: {name: app.log}}
+      - {text: No. Line 800 reports a full disk.}
     ask:
       kind: choice
-      question: Which requests get smaller?
+      question: Is the log still replaced by a reference?
       choices:
-        - text: None. Artifacts only matter when a result is large.
-          when: "size(0) == was['size'](0)"
-        - text: Only the first. The artifact contract is sent once, at the start of the run.
-          when: "size(0) < was['size'](0) and size(2) == was['size'](2)"
-        - text: All three. Each one carried the contract again.
-          when: "all(size(i) < was['size'](i) for i in range(3))"
+        - text: Yes. Artifacts are on by default, so every tool result becomes a reference.
+          when: "any(m['role'] == 'tool' and 'ref_id' in m['text'] for m in messages(1))"
+        - text: No. It is under the threshold, so it is sent whole; the artifact tools are still offered.
+          when: "any(m['role'] == 'tool' and len(m['text']) > 6000 for m in messages(1)) and 'read_artifact' in tools(1)"
+        - text: No, and the artifact tools are gone as well, because nothing is large.
+          when: "'read_artifact' not in tools(1)"
     explain: |
-      All three. Kedi attaches the artifact contract (its instructions and four tools, 4,918
-      characters) to every request of an agent that has it on, whether or not a result is ever
-      large, so that the head of the request never changes. It was most of each request here:
-      without it the run sends 1,807 characters, not 16,561. Whatever sits in the instructions
-      or the tools is paid for on every turn of the loop. A profile that never handles large
-      results can drop the contract; lab L6.6 shows what it is for.
+      It is sent whole. 6,412 characters is far below 100kb, so the result is not an artifact,
+      though artifacts are still on: the contract and its four tools ride on every request all
+      the same, so that the head of the request does not change on the day a result is large.
+      Set `threshold:` to the size from which a result is worth a round trip.
     assert:
-      - "requests == 3"
-      - "sent == 1807"
-      - "tools(0) == ['lookup']"
-      - "continues(2) == 1"
-  - id: three
-    label: The model looks up Madrid as well, one call per answer
+      - "requests == 2"
+      - "size(1, 'messages') == 6448"
+      - "'read_artifact' in tools(1)"
+  - id: preview-only
+    label: The model answers from the preview, without reading further
     answers:
-      - {tool: lookup, args: {city: Paris}}
-      - {tool: lookup, args: {city: Rome}}
-      - {tool: lookup, args: {city: Madrid}}
-      - {text: All three are capitals.}
+      - {tool: read_log, args: {name: app.log}}
+      - {text: "Yes. Every line says ok."}
     ask:
       kind: choice
-      question: Four requests go out. Which is the largest?
+      question: What does the program return?
       choices:
-        - text: The first. It carries the instructions and the tools.
-          when: "size(0) == max(size(i) for i in range(requests))"
-        - text: The last. Each request holds everything the one before it held.
-          when: "size(requests - 1) == max(size(i) for i in range(requests)) and size(0) < size(requests - 1)"
-        - text: They are all the same size.
-          when: "len(set(size(i) for i in range(requests))) == 1"
+        - text: "`No. Line 800 reports a full disk.`, as before."
+          when: "'full disk' in value"
+        - text: "`Yes. Every line says ok.` The error is not in what the model was sent."
+          when: "'Every line says ok' in value"
+        - text: An error. Kedi makes the model read an artifact before it answers.
+          when: "not ok"
     explain: |
-      The last. One more call is one more turn, and the fourth request holds the three before
-      it and the new result. The run now sends 22,150 characters. A loop of *n* calls sends the
-      start of the conversation *n* + 1 times, so long agent runs are dominated by text the
-      model has already been sent.
+      The wrong answer, in two requests. The preview holds the first 1,200 characters, lines 1
+      to 150, and every one of them says `ok`. Nothing forces a model to read on. The reference
+      does say how much there is (`"char_count":6412`) and how to search it, and a real model's
+      answer depends on whether it takes that in. A preview is a view of a value, not the value.
     assert:
-      - "requests == 4"
-      - "sent == 22150"
-      - "continues(3) == 2"
-  - id: follow-up
-    label: Ask a follow-up in the same conversation
-    edits:
-      - find: "[answer] << Compare Paris and Rome.\n= <answer>"
-        replace: "> history: enabled\n[answer] << Compare Paris and Rome.\n[older] << Which of the two is older?\n= <older>"
-    answers:
-      - {tool: lookup, args: {city: Paris}}
-      - {tool: lookup, args: {city: Rome}}
-      - {text: Both are capitals.}
-      - {text: Rome.}
-    ask:
-      kind: number
-      question: The follow-up is the fourth request. How many messages does it hold?
-      of: "len(messages(3))"
-    explain: |
-      Seven: the first question, both calls and both results, the model's answer, and the new
-      question. History keeps the whole first turn, tool calls and results included, so the
-      model can answer from facts it looked up earlier, and every later ask carries them.
-      The fourth request starts with all of the third, as inside the loop.
-    assert:
-      - "requests == 4"
-      - "[m['role'] for m in messages(3)] == ['user', 'tool call', 'tool', 'tool call', 'tool', 'model', 'user']"
-      - "continues(3) == 2"
-takeaway: An agent's loop sends the whole conversation again on every turn, instructions and tool definitions included. Each call adds a turn unless the model asks for several at once, and each request starts with the one before it, which is what a provider's cache reuses.
+      - "requests == 2"
+      - "value == \"'Yes. Every line says ok.'\""
+      - "any(m['role'] == 'tool' and '\"char_count\":6412' in m['text'] for m in messages(1))"
+takeaway: A large result stays in the program. The model gets a reference with a preview and reads what it needs with a tool, so later requests stay small, at the price of a request for each read.

@@ -1,79 +1,88 @@
 id: L4.2
-title: What runs at the same time?
+title: History and lanes
 intro: |
-  Three templates, written one after another. This lab runs the program the way `kedi FILE`
-  does, with Kedi's default concurrency on. The panel shows the requests in a fixed order, not
-  the order they were sent.
-parallel: true
+  Each `>>` block is its own request. `> history: enabled` lets the second template say "that
+  app" and mean the first answer. How does the second request carry that answer?
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  >> Name a [fruit].
-  >> Name a [color].
-  >> Combine <fruit> and <color> into a [phrase].
-  = <phrase>
+  > history: enabled
+  >> Invent a name for a note-taking app: [app_name].
+  >> Write a tagline for that app: [tagline].
+  = <tagline>
 answers:
-  - {fruit: mango}
-  - {color: teal}
-  - {phrase: teal mango}
+  - {app_name: Inkwell}
+  - {tagline: Inkwell keeps every thought.}
 predict:
-  kind: number
-  question: At most, how many of this program's requests are in flight at the same moment?
-  of: "max_in_flight"
+  kind: choice
+  question: The model named the app Inkwell. How does that answer reach the second request?
+  choices:
+    - text: Written into the second prompt, in place of "that app".
+      when: "len(messages(1)) == 1 and 'Inkwell' in user(1)"
+    - text: 'As a turn of the model''s own, holding the finished sentence: `Invent a name for a note-taking app: Inkwell.`'
+      when: "any(m['role'] == 'model' and 'Inkwell' in m['text'] and not m['text'].startswith('{') for m in messages(1))"
+    - text: 'As a turn of the model''s own, holding only its fields: `{"app_name":"Inkwell"}`'
+      when: "any(m['role'] == 'model' and m['text'] == '{\"app_name\":\"Inkwell\"}' for m in messages(1))"
   explain: |
-    Two. The fruit and the color read nothing, so Kedi sends both at once. The phrase reads both
-    answers, so it waits for them and goes out alone. There is no operator for this: Kedi reads
-    the dataflow from the program. Each template's output is a promise, and a later call waits
-    only for the promises it reads.
-# Each request must be shown with its own render: the field its schema asks for is the one its
-# message names. Concurrent renders once paired a request with another's schema (review R0).
+    As the model's own turn, holding only its fields. The second request carries three
+    messages: the first prompt, the first answer as the JSON text of its fields, then the second
+    prompt, which still says "that app". The model reads back what it wrote, not the finished
+    sentence.
 assert:
-  - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
-  - "requests == 3"
-  - "max_in_flight == 2"
-  - "any('Combine mango and teal into a [phrase].' in text for text in users())"
-  - "value == \"'teal mango'\""
+  - "requests == 2"
+  - "len(messages(0)) == 1"
+  - "[m['role'] for m in messages(1)] == ['user', 'model', 'user']"
+  - "messages(1)[1]['text'] == '{\"app_name\":\"Inkwell\"}'"
+  - "'Invent a name for a note-taking app: [app_name].' in messages(1)[0]['text']"
 variants:
-  - id: chain
-    label: Ask for a color that goes with the fruit
+  - id: no-history
+    label: "Remove `> history: enabled`"
     edits:
-      - find: ">> Name a [color]."
-        replace: ">> Name a [color] that goes with <fruit>."
+      - find: "> history: enabled\n"
+        replace: ""
     explain: |
-      Now the color reads the fruit, so it waits for that answer, and the phrase still waits for
-      both: a chain, one request at a time. Still three requests, but none of them overlap.
-    assert:
-      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
-      - "requests == 3"
-      - "max_in_flight == 1"
-      - "any('Name a [color] that goes with mango.' in text for text in users())"
-  - id: show
-    label: Show the fruit right after asking for it
+      History is off by default, so every call is a conversation of one message and "that app"
+      points at nothing. The program still holds `app_name`; the model sees it only if a prompt
+      writes `<app_name>`. With history on, calls that share the conversation also go out in
+      reading order, one at a time, even when their data is independent.
+    assert: ["len(messages(0)) == 1", "len(messages(1)) == 1"]
+  - id: isolated
+    label: "Call a procedure with `> history: disabled` in between"
     edits:
-      - find: ">> Name a [fruit].\n"
-        replace: ">> Name a [fruit].\n> show: <fruit>\n"
+      - find: ">> Write a tagline"
+        replace: "@icon_colour():\n    > history: disabled\n    >> Pick a colour for the app icon: [colour].\n    = <colour>\n[icon] = <icon_colour()>\n>> Write a tagline"
+    answers:
+      - {app_name: Inkwell}
+      - {colour: teal}
+      - {tagline: Inkwell keeps every thought.}
     explain: |
-      `> show:` needs the fruit's value on that line, so the program waits there for the answer,
-      prints `mango`, and only then reaches the color. The three requests read the same as the
-      base's, but they no longer overlap. A line that needs a value now holds back every call
-      written after it.
+      `@icon_colour():` is a procedure, as in lesson 2, and `[icon] = <icon_colour()>` calls it and keeps that result as text.
+      `> history: disabled` inside it makes a stateless scope: the procedure's call neither
+      reads the conversation nor adds to it. It goes out alone, and the tagline request still
+      carries the name exchange and nothing about the colour.
     assert:
-      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
       - "requests == 3"
-      - "max_in_flight == 1"
-      - "stdout == 'mango\\n'"
-  - id: independent
-    label: Let the phrase stop reading the other two
+      - "[len(messages(0)), len(messages(1)), len(messages(2))] == [1, 1, 3]"
+      - "all('colour' not in m['text'] for m in messages(2))"
+  - id: other-model
+    label: "Switch to `openai/gpt-6.1-sol` before the second call"
     edits:
-      - find: "Combine <fruit> and <color> into a [phrase]."
-        replace: "Invent a short [phrase]."
+      - find: ">> Write a tagline"
+        replace: "> model: openai/gpt-6.1-sol\n>> Write a tagline"
     explain: |
-      Nothing reads anything now, so all three requests go out at once. Kedi runs independent
-      calls on a shared pool of eight workers, so three fit.
+      History is kept per lane: one adapter, one model, compatible settings and tools. A new
+      model starts a new lane, because Kedi does not feed one setup's conversation to a call
+      that runs differently. The second request is alone again.
+    assert: ["models == ['openai/gpt-6-luna', 'openai/gpt-6.1-sol']", "len(messages(1)) == 1"]
+  - id: instructions
+    label: "Add `> instructions: Be terse.` before the second call"
+    edits:
+      - find: ">> Write a tagline"
+        replace: "> instructions: Be terse.\n>> Write a tagline"
+    explain: |
+      The request changes, but only by a new `profile.instructions` part. Instructions do not
+      start a new lane, so the second request still carries the first prompt and its answer.
     assert:
-      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
-      - "requests == 3"
-      - "max_in_flight == 3"
-takeaway: |
-  Kedi sends independent calls together. A call waits for the values it reads, and a line that
-  needs a value now holds back the calls after it.
+      - "system(1) == ['template.instructions', 'profile.instructions']"
+      - "len(messages(1)) == 3"
+takeaway: With history on, Kedi replays every earlier prompt and answer of the same lane. Switching the model (or the adapter, settings or tools) starts a new lane; new instructions do not.

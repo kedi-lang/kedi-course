@@ -8,10 +8,10 @@ intro: |
   `> retries:` asks again after an answer that does not fit, and `> budget:` caps how many
   requests a run may send.
 
-  Each of these changes the number of requests, so these labs count them. In the fallback lab
+  Each of these changes the number of requests, so these labs count them. In the two fallback labs
   the scripted primary model fails on purpose, first on a single ask and then in the middle
   of an agent's loop. The optional last lab checks a request's size.
-labs: [L8.1, L8.2, L8.3, L8.5, L8.4]
+labs: [L8.1, L8.2, L8.3, L8.4, L8.5]
 reverse:
   lab: L8.3
   target: no-retries

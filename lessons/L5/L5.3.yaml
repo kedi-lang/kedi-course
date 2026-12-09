@@ -1,72 +1,86 @@
 id: L5.3
-title: Replace or add?
-optional: true
+title: References and IDs
 intro: |
-  A profile is a named bundle of directives. This one holds a single instruction. The program
-  is friendly for the first call, then applies `terse` with `> use:` before the second.
+  `<<name>>` passes a value *by reference*: Kedi attaches the value itself to the request
+  instead of writing it into the sentence. This prompt makes three references, two of them
+  to the same image loaded from `cat.png`.
 base: |
-  > agent: pydantic
+  > adapter: pydantic
   > model: openai/gpt-6-luna
-  > profile: terse:
-      > instructions: Answer in five words.
-  > instructions: Be friendly.
-  >> Write a greeting for a new user: [greeting].
-  > use: terse
-  >> Write a goodbye for a user who is leaving: [goodbye].
-  = <goodbye>
+  > import: media
+  [spec] = Wanted: an orange cat with green eyes.
+  [cat1: Image] = `image("cat.png")`
+  >> Does <<cat1>> match the description in <<spec>>? Compare <<cat1>> carefully. [ok: bool]
+  = `ok`
 answers:
-  - {greeting: "Welcome aboard, we are glad you are here."}
-  - {goodbye: "Thanks for everything, goodbye."}
+  - true
 predict:
-  kind: choice
-  question: Which instructions does the second request carry?
-  choices:
-    - text: Both "Be friendly." and "Answer in five words."
-      when: "'Be friendly.' in system_text(1) and 'Answer in five words.' in system_text(1)"
-    - text: Only "Answer in five words."
-      when: "'Answer in five words.' in system_text(1) and 'Be friendly.' not in system_text(1)"
-    - text: Only "Be friendly."
-      when: "'Be friendly.' in system_text(1) and 'Answer in five words.' not in system_text(1)"
-      why: The profile does apply. `> use:` takes effect for the calls after it.
+  kind: number
+  question: How many attachments does the model receive with this request?
+  of: 'user(0).count("<image ") + user(0).count("<document ")'
   explain: |
-    A profile overrides. Its `> instructions:` replace the active ones, just as a second
-    `> instructions:` line would, so the second request has one `profile.instructions` part
-    and it says "Answer in five words."
+    Two: the image once, and the spec as a text document. Every mention writes only the ID
+    into the sentence (`Does cat1 match the description in spec? Compare cat1 carefully.`), and
+    the content is attached once per prompt, however often you mention it. Look at where it
+    sits: Kedi writes an `<attachments>` block at the head of the user message, before your
+    sentence, and an image's bytes go to the provider with that message. The file name
+    `cat.png` never reaches the model; the ID is the binding's name.
 assert:
-  - "'Be friendly.' in system_text(0)"
-  - "system(1) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']"
+  - "requests == 1"
+  - 'user(0).startswith("<attachments>\n<image id=\"cat1\" type=\"image/png\">")'
+  - '"<document id=\"spec\" type=\"text/plain\">\nWanted: an orange cat with green eyes.\n</document>" in user(0)'
+  - '"Does cat1 match the description in spec? Compare cat1 carefully. [ok]" in user(0)'
+  - 'user(0).count("<image ") == 1'
+  - '"cat.png" not in user(0)'
 variants:
-  - id: capability
-    label: "Make `terse` a `> capability:` instead"
+  - id: text-form
+    label: Write `<cat1>` for the first mention
     edits:
-      - find: "> profile: terse:"
-        replace: "> capability: terse:"
+      - find: "Does <<cat1>> match"
+        replace: "Does <cat1> match"
     explain: |
-      A capability adds. Its instructions become a part of their own,
-      `capability:<program>::terse`, placed after yours, so the second request keeps "Be
-      friendly." Capabilities are bundles of instructions and tools meant to stack on an agent;
-      they belong to agent mode.
+      Nothing is sent. `<...>` always writes text, and an image has no text form, so Kedi stops
+      with a type error that names the value and points you to `<<cat1>>`.
     assert:
-      - "system(1) == ['template.instructions', 'profile.instructions', 'capability:<program>::terse', 'artifacts.instructions']"
-      - "'Be friendly.' in system_text(1) and 'Answer in five words.' in system_text(1)"
-  - id: repeat
-    label: "Repeat `> instructions: Be friendly.` after `> use: terse`"
+      - "requests == 0"
+      - "error_type == 'TypeError'"
+      - "error.startswith('<cat1> renders text')"
+  - id: spec-text
+    label: Write `<spec>` instead of `<<spec>>`
     edits:
-      - find: "> use: terse\n"
-        replace: "> use: terse\n> instructions: Be friendly.\n"
+      - find: "in <<spec>>?"
+        replace: "in <spec>?"
     explain: |
-      Directives apply in reading order, and the latest `> instructions:` replaces whatever is
-      in force, a profile's included. The second request is friendly again and says nothing
-      about five words.
-    assert: ["system(1) == ['template.instructions', 'profile.instructions', 'artifacts.instructions']", "'Answer in five words.' not in system_text(1)", "'Be friendly.' in system_text(1)"]
-  - id: direct
-    label: "Run it in direct mode (`> adapter: pydantic`)"
+      Now the spec is text in the sentence, so only the image is attached. The sentence was
+      written to name an attachment, and it shows: `the description in Wanted: an orange cat
+      with green eyes.?` For a short string, `<x>` or `<<x>>` is your choice.
+    assert:
+      - 'user(0).count("<document ") == 0'
+      - '"the description in Wanted: an orange cat with green eyes.? Compare cat1" in user(0)'
+  - id: same-file
+    label: Load `cat.png` again as `cat2` and use `<<cat2>>` the second time
     edits:
-      - find: "> agent: pydantic"
-        replace: "> adapter: pydantic"
+      - find: "[cat1: Image] = `image(\"cat.png\")`\n"
+        replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat.png\")`\n"
+      - find: "Compare <<cat1>> carefully"
+        replace: "Compare <<cat2>> carefully"
     explain: |
-      Profiles are plain directives, so the replacement works the same in direct mode; only the
-      artifact contract goes. A `> capability:` would not run here: Kedi refuses it in direct
-      mode before its request is sent.
-    assert: ["system(1) == ['template.instructions', 'profile.instructions']", "'Be friendly.' not in system_text(1)"]
-takeaway: A profile's instructions replace the ones in force; a capability's instructions are added beside them.
+      The request does not change at all. Kedi attaches the same content once, and every
+      mention of it shows the first ID, so the text still says `Compare cat1 carefully`.
+    assert:
+      - 'user(0).count("<image ") == 1'
+      - '"Compare cat1 carefully" in user(0)'
+  - id: other-file
+    label: Load `cat2.png` as `cat2` and use `<<cat2>>` the second time
+    edits:
+      - find: "[cat1: Image] = `image(\"cat.png\")`\n"
+        replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat2.png\")`\n"
+      - find: "Compare <<cat1>> carefully"
+        replace: "Compare <<cat2>> carefully"
+    explain: |
+      Different content gets its own attachment under its own ID: two images, and the text
+      says `Compare cat2 carefully`.
+    assert:
+      - 'user(0).count("<image ") == 2'
+      - '"Compare cat2 carefully" in user(0)'
+takeaway: '`<<x>>` attaches the value once per prompt and writes its ID; the file name never reaches the model.'

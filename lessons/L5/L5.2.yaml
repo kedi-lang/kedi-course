@@ -1,89 +1,90 @@
 id: L5.2
-title: History and lanes
+title: What does the model read for a value?
 intro: |
-  Each `>>` block is its own request. `> history: enabled` lets the second template say "that
-  app" and mean the first answer. How does the second request carry that answer?
+  `tags` holds a Python list and `urgent` a Python `True`. The template writes both into its
+  sentence with `<tags>` and `<urgent>`.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  > history: enabled
-  >> Invent a name for a note-taking app: [app_name].
-  >> Write a tagline for that app: [tagline].
-  = <tagline>
+  [tags: list[str]] = `['refund', 'late delivery']`
+  [urgent: bool] = `True`
+  >> Tickets tagged <tags>, urgent: <urgent>. Write a subject line as [subject].
+  = <subject>
 answers:
-  - {app_name: Inkwell}
-  - {tagline: Inkwell keeps every thought.}
+  - {subject: "Urgent: refund and late delivery"}
 predict:
   kind: choice
-  question: The model named the app Inkwell. How does that answer reach the second request?
+  question: How does the sentence the model reads begin?
   choices:
-    - text: Written into the second prompt, in place of "that app".
-      when: "len(messages(1)) == 1 and 'Inkwell' in user(1)"
-    - text: 'As a turn of the model''s own, holding the finished sentence: `Invent a name for a note-taking app: Inkwell.`'
-      when: "any(m['role'] == 'model' and 'Inkwell' in m['text'] and not m['text'].startswith('{') for m in messages(1))"
-    - text: 'As a turn of the model''s own, holding only its fields: `{"app_name":"Inkwell"}`'
-      when: "any(m['role'] == 'model' and m['text'] == '{\"app_name\":\"Inkwell\"}' for m in messages(1))"
+    - text: "`Tickets tagged ['refund', 'late delivery'], urgent: True.`"
+      when: >-
+        "['refund', 'late delivery'], urgent: True." in user(0)
+      why: That is how Python prints these values. Kedi does not use Python's spelling in a prompt.
+    - text: '`Tickets tagged ["refund","late delivery"], urgent: true.`'
+      when: >-
+        'Tickets tagged ["refund","late delivery"], urgent: true.' in user(0)
+    - text: "`Tickets tagged tags, urgent: urgent.`, with the two values attached."
+      when: >-
+        '<attachments>' in user(0)
+      why: "That is what `<<tags>>` does, with two angle brackets. One pair writes the value into the sentence."
   explain: |
-    As the model's own turn, holding only its fields. The second request carries three
-    messages: the first prompt, the first answer as the JSON text of its fields, then the second
-    prompt, which still says "that app". The model reads back what it wrote, not the finished
-    sentence.
+    `<x>` writes a value's *text form*: one spelling per type, taken from the data alone. A
+    list becomes compact JSON and a bool becomes `true`. Kedi never asks the value to print
+    itself, because a Python `repr` can be unreadable to a model, or carry things you did not
+    mean to send. What the model reads depends on the data, not on how Python shows it.
 assert:
-  - "requests == 2"
-  - "len(messages(0)) == 1"
-  - "[m['role'] for m in messages(1)] == ['user', 'model', 'user']"
-  - "messages(1)[1]['text'] == '{\"app_name\":\"Inkwell\"}'"
-  - "'Invent a name for a note-taking app: [app_name].' in messages(1)[0]['text']"
+  - "requests == 1 and ok"
+  - >-
+    'Tickets tagged ["refund","late delivery"], urgent: true. Write a subject line as [subject].' in user(0)
 variants:
-  - id: no-history
-    label: "Remove `> history: enabled`"
+  - id: backtick
+    label: "Write `` `tags` `` in the sentence instead of `<tags>`"
     edits:
-      - find: "> history: enabled\n"
-        replace: ""
+      - find: "Tickets tagged <tags>,"
+        replace: "Tickets tagged `tags`,"
     explain: |
-      History is off by default, so every call is a conversation of one message and "that app"
-      points at nothing. The program still holds `app_name`; the model sees it only if a prompt
-      writes `<app_name>`. With history on, calls that share the conversation also go out in
-      reading order, one at a time, even when their data is independent.
-    assert: ["len(messages(0)) == 1", "len(messages(1)) == 1"]
-  - id: isolated
-    label: "Call a procedure with `> history: disabled` in between"
-    edits:
-      - find: ">> Write a tagline"
-        replace: "@icon_colour():\n    > history: disabled\n    >> Pick a colour for the app icon: [colour].\n    = <colour>\n[icon] = <icon_colour()>\n>> Write a tagline"
-    answers:
-      - {app_name: Inkwell}
-      - {colour: teal}
-      - {tagline: Inkwell keeps every thought.}
-    explain: |
-      `@icon_colour():` defines a procedure: a named, indented block of Kedi whose `= ...` line
-      is its result, and `[icon] = <icon_colour()>` calls it and keeps that result as text.
-      `> history: disabled` inside it makes a stateless scope: the procedure's call neither
-      reads the conversation nor adds to it. It goes out alone, and the tagline request still
-      carries the name exchange and nothing about the colour.
+      The same request. Inside a template's sentence a backtick expression writes its text
+      form, exactly like `<tags>`. Backticks keep a Python value only where they stand alone, as on the
+      first two lines.
     assert:
-      - "requests == 3"
-      - "[len(messages(0)), len(messages(1)), len(messages(2))] == [1, 1, 3]"
-      - "all('colour' not in m['text'] for m in messages(2))"
-  - id: other-model
-    label: "Switch to `openai/gpt-6.1-sol` before the second call"
+      - >-
+        'Tickets tagged ["refund","late delivery"], urgent: true.' in user(0)
+  - id: text
+    label: "Bind `tags` as text: `[tags] = refund, late delivery`"
     edits:
-      - find: ">> Write a tagline"
-        replace: "> model: openai/gpt-6.1-sol\n>> Write a tagline"
+      - find: "[tags: list[str]] = `['refund', 'late delivery']`"
+        replace: "[tags] = refund, late delivery"
     explain: |
-      History is kept per lane: one adapter, one model, compatible settings and tools. A new
-      model starts a new lane, because Kedi does not feed one setup's conversation to a call
-      that runs differently. The second request is alone again.
-    assert: ["models == ['openai/gpt-6-luna', 'openai/gpt-6.1-sol']", "len(messages(1)) == 1"]
-  - id: instructions
-    label: "Add `> instructions: Be terse.` before the second call"
-    edits:
-      - find: ">> Write a tagline"
-        replace: "> instructions: Be terse.\n>> Write a tagline"
-    explain: |
-      The request changes, but only by a new `profile.instructions` part. Instructions do not
-      start a new lane, so the second request still carries the first prompt and its answer.
+      Without backticks the right side is text, and text is written as it is:
+      `Tickets tagged refund, late delivery, urgent: true.` The program now holds a sentence
+      where it held a list, so `` `len(tags)` `` would count characters.
     assert:
-      - "system(1) == ['template.instructions', 'profile.instructions']"
-      - "len(messages(1)) == 3"
-takeaway: With history on, Kedi replays every earlier prompt and answer of the same lane. Switching the model (or the adapter, settings or tools) starts a new lane; new instructions do not.
+      - >-
+        'Tickets tagged refund, late delivery, urgent: true.' in user(0)
+  - id: set
+    label: Make `tags` a set
+    edits:
+      - find: "[tags: list[str]] = `['refund', 'late delivery']`"
+        replace: "[tags: set[str]] = `{'refund', 'late delivery'}`"
+    explain: |
+      Kedi refuses to write it, and the prompt is never sent. A set has no fixed order, so
+      it has no single text form, and Kedi does not guess one: the same program would send
+      different prompts on different runs. Sort it first with ``<`sorted(tags)`>``.
+    assert:
+      - "requests == 0"
+      - "'whose order is not stable' in error"
+  - id: reference
+    label: "Write `<<tags>>` instead of `<tags>`"
+    edits:
+      - find: "Tickets tagged <tags>,"
+        replace: "Tickets tagged <<tags>>,"
+    explain: |
+      Now the sentence says `Tickets tagged tags,` and the list travels beside it as an
+      attached document whose content is the same text form, `["refund","late delivery"]`.
+      The next lab looks at references closely.
+    assert:
+      - >-
+        'Tickets tagged tags, urgent: true.' in user(0)
+      - >-
+        '<document id="tags" type="application/json">\n["refund","late delivery"]\n</document>' in user(0)
+takeaway: '`<x>` writes a value into the sentence as text, in one fixed form per type: JSON for a list, `true` for a bool. The model never reads Python''s spelling of a value.'

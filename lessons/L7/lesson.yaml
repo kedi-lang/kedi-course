@@ -8,8 +8,8 @@ intro: |
   `> await`; the second leaves the choice to the parent's model, which delegates by calling a
   tool.
 
-  Both labs ask what each model sees. The answers show what a delegation costs, and what can
-  and cannot leak into it.
+  The first two labs ask what each model sees: what a delegation costs, and what can and
+  cannot leak into it. The third asks what happens when Kedi refuses a delegation.
 labs: [L7.1, L7.2, L7.3]
 reverse:
   lab: L7.1

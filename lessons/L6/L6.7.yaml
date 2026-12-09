@@ -2,7 +2,7 @@ id: L6.7
 title: Calls written as code
 optional: true
 intro: |
-  In lab L6.5 two lookups took three requests, and both results travelled through the
+  In lab L6.3 two lookups took three requests, and both results travelled through the
   conversation. `> codemode:` gives the model another way to call tools: it writes a short
   Python cell, Kedi runs the cell in a sandbox, and the tools are functions inside it.
   `preload_tools` makes `lookup` callable from the first request on. The scripted model writes
@@ -30,7 +30,7 @@ predict:
   kind: choice
   question: Which tools does the first request offer the model?
   choices:
-    - text: "`lookup` and the four artifact tools, as in lab L6.5, plus a tool that runs code."
+    - text: "`lookup` and the four artifact tools, as in lab L6.3, plus a tool that runs code."
       when: "'lookup' in tools(0) and 'execute_code' in tools(0)"
     - text: "Three tools for finding, describing and running code. `lookup` is not among them."
       when: "tools(0) == ['search_tools', 'get_tool_schema', 'execute_code']"
@@ -41,7 +41,7 @@ predict:
     tools leave the request and wait in a catalog; the model sees a tool's definition only
     when it asks for it (here Kedi preloaded `lookup`, so the model could call it at once).
     However many tools a program offers, the request carries these three, 1,716 characters in
-    place of the 4,054 of lab L6.5. And two lookups took one turn: the cell ran both, and
+    place of the 4,054 of lab L6.3. And two lookups took one turn: the cell ran both, and
     request 2 carries only what the cell's last line returned.
 assert:
   - "requests == 2"
@@ -63,7 +63,7 @@ variants:
       question: The model goes back to one lookup per answer. How many requests does the run send?
       of: requests
     explain: |
-      Three, as in lab L6.5: each call ends a turn, and each result comes back in a request of
+      Three, as in lab L6.3: each call ends a turn, and each result comes back in a request of
       its own. Code mode pays when a task takes many calls, or when the calls feed each other:
       the steps between them happen in the sandbox, not in the conversation.
     assert:

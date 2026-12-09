@@ -1,128 +1,95 @@
 id: L6.6
-title: A result too big to send
+title: When a tool fails
 intro: |
-  `read_log` returns a log of 800 lines, 6,412 characters; only the last line reports an error.
-  An agent reads every tool result, and lab L6.5 showed that it then carries the result in
-  every later request. Kedi's artifacts are for results too large for that. A result counts as
-  large from 100kb by default; this program sets the threshold to 1kb so that a short log
-  qualifies. The scripted model calls `read_log`, then asks `read_artifact` for the lines that
-  contain `ERROR`, then answers.
+  `find` raises `LookupError` for an order it does not know. The scripted agent asks for
+  `ord_1`; if it learns that this failed, it asks for `ord_2` and then reports a status. The
+  body prints a line on every attempt.
 base: |
-  ```
-  import kedi
-
-  @kedi.tool(risk="read_only")
-  def read_log(name: str) -> str:
-      """Read a log file."""
-      lines = [f"{n:04d} ok" for n in range(1, 800)]
-      return "\n".join(lines + ["0800 ERROR disk full"])
-  ```
   > agent: pydantic
   > model: openai/gpt-6-luna
-  > artifacts:
-      threshold: 1kb
-  > use: read_log
-  [verdict] << Is app.log clean?
-  = <verdict>
+  @find(order_id: str) -> str:
+    > tool:
+      risk: read_only
+    ```
+    print(f"find {order_id}")
+    if order_id != "ord_2":
+        raise LookupError(f"no order {order_id}; known: ord_2")
+    ```
+    = found <order_id>
+  > use: find
+  >> Find order ord_1 and report [status].
+  = <status>
 answers:
-  - {tool: read_log, args: {name: app.log}}
-  - {tool: read_artifact, args: {ref_id: tool_call_result_1, pattern: ERROR}}
-  - {text: No. Line 800 reports a full disk.}
+  - {tool: find, args: {order_id: ord_1}}
+  - {tool: find, args: {order_id: ord_2}}
+  - {status: "There is no ord_1; ord_2 was found."}
 predict:
-  kind: choice
-  question: "What does the model receive as the result of `read_log`?"
-  choices:
-    - text: The whole log, all 800 lines.
-      when: "any(m['role'] == 'tool' and m['name'] == 'read_log' and len(m['text']) > 6000 for m in messages(1))"
-    - text: A reference to the log with its first lines. The log itself stays in the program.
-      when: "any(m['role'] == 'tool' and m['name'] == 'read_log' and 'ref_id' in m['text'] and len(m['text']) < 3000 for m in messages(1))"
-    - text: Nothing. Kedi stops the run, because the result is over the threshold.
-      when: "not ok"
+  kind: number
+  question: How many requests reach the model?
+  of: "requests"
   explain: |
-    A reference. In place of 6,412 characters the model gets 2,150: an id
-    (`tool_call_result_1`), the kind and size of the value, a preview of its first 1,200
-    characters, and a hint on how to read more. The log stays in the program. The model then
-    asks `read_artifact` for the lines that contain `ERROR` and gets back 196 characters, the
-    one line and its neighbours. That read costs a request, so the run takes three, and none
-    of them carries the log. This is what the artifact contract on every agent request is
-    for: its four tools are how a model reads a value it was not sent.
+    Three. The failure goes back to the model as the call's result: `Tool find failed:
+    LookupError: no order ord_1; known: ord_2. Correct the arguments if they caused this, or
+    continue without this result.` The model corrects its argument in request 2, and request 3
+    carries both results. Kedi sends back a `ValueError`, `LookupError` or `OSError` because
+    better arguments can fix those.
 assert:
   - "requests == 3"
-  - "value == \"'No. Line 800 reports a full disk.'\""
-  - "[len(m['text']) for m in messages(1) if m['role'] == 'tool'] == [2150]"
-  - "any(m['role'] == 'tool' and m['name'] == 'read_artifact' and '0800 ERROR disk full' in m['text'] and len(m['text']) == 196 for m in messages(2))"
-  - "max(size(i, 'messages') for i in range(requests)) < 3000"
+  - "stdout == 'find ord_1\\nfind ord_2\\n'"
+  - "any(m['role'] == 'tool' and 'Tool find failed: LookupError: no order ord_1; known: ord_2.' in m['text'] for m in messages(1))"
+  - "any(m['role'] == 'tool' and m['text'] == 'found ord_2' for m in messages(2))"
 variants:
-  - id: "off"
-    label: Turn artifacts off
+  - id: type-error
+    label: "Raise `TypeError` instead"
     edits:
-      - find: "> artifacts:\n    threshold: 1kb\n"
-        replace: "> artifacts:\n    enabled: false\n"
+      - find: "raise LookupError"
+        replace: "raise TypeError"
+    explain: |
+      The run ends at the first call, with the `TypeError` at line 9, the `raise`. Kedi sends back
+      only the failures that better arguments can fix; any other exception, such as `TypeError`,
+      points at a bug in the program, so Kedi stops the run instead of letting the model work
+      around it.
+    assert: ["not ok", "requests == 1", "error_type == 'TypeError'", "error_line == 9", "stdout == 'find ord_1\\n'"]
+  - id: retries
+    label: "Add `retries: 2` to `> tool:`"
+    edits:
+      - find: "    risk: read_only\n"
+        replace: "    risk: read_only\n    retries: 2\n"
+    explain: |
+      Still three requests, but `find ord_1` prints three times. Tool retries run the body again
+      inside one call, and the model sees only the last attempt's failure.
+    assert: ["requests == 3", "stdout == 'find ord_1\\nfind ord_1\\nfind ord_1\\nfind ord_2\\n'"]
+  - id: direct
+    label: "Run it in direct mode (`> adapter: pydantic`)"
+    edits:
+      - find: "> agent: pydantic"
+        replace: "> adapter: pydantic"
     answers:
-      - {tool: read_log, args: {name: app.log}}
-      - {text: No. Line 800 reports a full disk.}
+      - {status: Order ord_1 is on its way., kedi_tool_calls: [{tool: find, args: {order_id: ord_1}}]}
+    explain: |
+      The statement fails with the `LookupError` itself, at line 9. In direct mode the call runs
+      after the model's only answer, as the editor's warning says, so there is no one to send the
+      failure to: a failing call fails the statement and binds nothing.
+    assert: ["not ok", "requests == 1", "error_type == 'LookupError'", "error_line == 9", "stdout == 'find ord_1\\n'", "warnings == ['K-DIRECT-TOOL-RESULT']"]
+  - id: wrong-argument
+    label: "The model's first call names its argument `order`, not `order_id`"
+    answers:
+      - {tool: find, args: {order: ord_2}}
+      - {tool: find, args: {order_id: ord_2}}
+      - {status: Order ord_2 was found.}
     ask:
       kind: number
-      question: How many requests does the run send now?
-      of: requests
+      question: "The *Printed* box shows each run of the body. How many times does the body run?"
+      of: "stdout.count('find ')"
     explain: |
-      Two, one fewer: the whole log is the tool's result now, so the model can answer at once.
-      The price is in the request. Its messages hold 6,448 characters where the reference took
-      2,186, and an agent that went on working would send those 6,412 characters of log again
-      on every later turn. Turn artifacts off only where results are known to be small.
+      Once. Kedi checks a call's arguments against the tool's parameters before the body
+      runs. The first call does not fit, so no body runs; the model gets a result that says
+      which argument is missing, and its second call is right. A model's call is a request to
+      the program, not a command: it is validated, and a bad one costs a turn and nothing
+      else.
     assert:
-      - "requests == 2"
-      - "size(1, 'messages') == 6448"
-      - "tools(0) == ['read_log']"
-  - id: default
-    label: "Remove the `> artifacts:` block, which leaves the default threshold of 100kb"
-    edits:
-      - find: "> artifacts:\n    threshold: 1kb\n"
-        replace: ""
-    answers:
-      - {tool: read_log, args: {name: app.log}}
-      - {text: No. Line 800 reports a full disk.}
-    ask:
-      kind: choice
-      question: Is the log still replaced by a reference?
-      choices:
-        - text: Yes. Artifacts are on by default, so every tool result becomes a reference.
-          when: "any(m['role'] == 'tool' and 'ref_id' in m['text'] for m in messages(1))"
-        - text: No. It is under the threshold, so it is sent whole; the artifact tools are still offered.
-          when: "any(m['role'] == 'tool' and len(m['text']) > 6000 for m in messages(1)) and 'read_artifact' in tools(1)"
-        - text: No, and the artifact tools are gone as well, because nothing is large.
-          when: "'read_artifact' not in tools(1)"
-    explain: |
-      It is sent whole. 6,412 characters is far below 100kb, so the result is not an artifact,
-      though artifacts are still on: the contract and its four tools ride on every request all
-      the same, so that the head of the request does not change on the day a result is large.
-      Set `threshold:` to the size from which a result is worth a round trip.
-    assert:
-      - "requests == 2"
-      - "size(1, 'messages') == 6448"
-      - "'read_artifact' in tools(1)"
-  - id: preview-only
-    label: The model answers from the preview, without reading further
-    answers:
-      - {tool: read_log, args: {name: app.log}}
-      - {text: "Yes. Every line says ok."}
-    ask:
-      kind: choice
-      question: What does the program return?
-      choices:
-        - text: "`No. Line 800 reports a full disk.`, as before."
-          when: "'full disk' in value"
-        - text: "`Yes. Every line says ok.` The error is not in what the model was sent."
-          when: "'Every line says ok' in value"
-        - text: An error. Kedi makes the model read an artifact before it answers.
-          when: "not ok"
-    explain: |
-      The wrong answer, in two requests. The preview holds the first 1,200 characters, lines 1
-      to 150, and every one of them says `ok`. Nothing forces a model to read on. The reference
-      does say how much there is (`"char_count":6412`) and how to search it, and a real model's
-      answer depends on whether it takes that in. A preview is a view of a value, not the value.
-    assert:
-      - "requests == 2"
-      - "value == \"'Yes. Every line says ok.'\""
-      - "any(m['role'] == 'tool' and '\"char_count\":6412' in m['text'] for m in messages(1))"
-takeaway: A large result stays in the program. The model gets a reference with a preview and reads what it needs with a tool, so later requests stay small, at the price of a request for each read.
+      - "requests == 3"
+      - "stdout == 'find ord_2\\n'"
+      - "any(m['role'] == 'tool' and 'ToolArgumentError' in m['text'] and 'order_id' in m['text'] for m in messages(1))"
+takeaway: A failure that better arguments can fix goes back to the agent as the call's result. Any other failure, and any failure in direct mode, stops the statement.
+optional: true
