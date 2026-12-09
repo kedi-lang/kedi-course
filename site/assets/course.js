@@ -162,7 +162,9 @@
       ? "Nothing was sent. Kedi stopped the program first."
       : "Nothing was sent: no statement needed the model."));
     if (facts.max_in_flight !== undefined && facts.max_in_flight !== null) {
-      frag.append(el("p", { class: "inflight" }, `At most ${facts.max_in_flight} ${facts.max_in_flight === 1 ? "request was" : "requests were"} in flight at once. Requests sent together are shown in a fixed order.`));
+      frag.append(el("p", { class: "inflight" }, facts.max_in_flight === 1
+        ? "One request at a time: each went out after the one before had its answer."
+        : `At most ${facts.max_in_flight} requests were in flight at once. Requests sent together are shown in a fixed order.`));
     }
     facts.requests.forEach((request, i) => frag.append(renderRequest(request, i)));
     if (facts.stdout) frag.append(el("div", { class: "outcome" }, el("p", { class: "kind" }, "Printed"), el("pre", {}, facts.stdout.trimEnd())));

@@ -151,7 +151,7 @@ main { padding: 0 clamp(1rem, 4vw, 2.5rem) 4rem; }
 }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn.quiet { background: transparent; color: var(--action); border-color: transparent; text-decoration: underline; text-underline-offset: 3px; font-weight: 400; }
-.btn.small { min-height: 36px; padding: 0.25rem 0.6rem; }
+.btn.small { min-height: 44px; padding: 0.25rem 0.75rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .hint { color: var(--muted); font-size: 0.9rem; margin: 0.5rem 0 0; }
 
@@ -230,7 +230,7 @@ main { padding: 0 clamp(1rem, 4vw, 2.5rem) 4rem; }
 .wire h4 { font-size: 0.85rem; color: var(--print-muted); font-weight: 600; margin: 0.6rem 0 0.25rem; }
 .wire pre, .wire .msg-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 0.8rem; line-height: 1.55; }
 .wire details { border: 1px solid var(--print-rule); border-radius: 4px; padding: 0.3rem 0.5rem; margin: 0.3rem 0; }
-.wire summary { cursor: pointer; font-family: var(--mono); font-size: 0.82rem; min-height: 32px; display: flex; align-items: center; gap: 0.5rem; }
+.wire summary { cursor: pointer; font-family: var(--mono); font-size: 0.82rem; min-height: 44px; display: flex; align-items: center; gap: 0.5rem; }
 .wire summary .size { color: var(--print-muted); }
 .msg { display: grid; grid-template-columns: 7.5ch minmax(0, 1fr); gap: 0.6rem; padding: 0.35rem 0; border-top: 1px dashed var(--print-rule); }
 .msg:first-of-type { border-top: 0; }

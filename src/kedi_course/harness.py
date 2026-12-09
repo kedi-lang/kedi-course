@@ -119,7 +119,7 @@ def _answer(spec: Any, info: AgentInfo, recording: _Recording, model: str) -> Mo
         return ModelResponse(parts=[TextPart("A synthetic answer.")])
     if _is_control(spec):
         if "fail" in spec:
-            raise ModelHTTPError(int(spec["fail"]), _display_model(model), body="scripted failure")
+            raise ModelHTTPError(int(spec["fail"]), _display_model(model), body=None)
         parts: list[Any] = []
         if "text" in spec:
             parts.append(TextPart(str(spec["text"])))
@@ -304,7 +304,7 @@ def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool
             try:
                 if _is_control(spec) and "fail" in spec and "after" in spec:
                     yield str(spec["after"])
-                    raise ModelHTTPError(int(spec["fail"]), _display_model(name), body="scripted failure")
+                    raise ModelHTTPError(int(spec["fail"]), _display_model(name), body=None)
                 response = _answer(spec, info, recording, name)
                 for index, part in enumerate(response.parts):
                     if isinstance(part, TextPart):
@@ -379,17 +379,22 @@ def _answer_schema(info: AgentInfo, schema: dict[str, Any] | None) -> dict[str, 
     rendered = (schema or {}).get("properties", {})
     if set(sent) <= {"response"}:
         return None  # A typed value travels wrapped; the schema is Kedi's as rendered.
-    changed = set(sent) != set(rendered) or any(_bare(sent[key]) != _bare(rendered[key]) for key in sent)
+    changed = set(sent) != set(rendered) or any(_shape(sent[key]) != _shape(rendered[key]) for key in sent)
     return delivered if changed else None
 
 
-def _bare(schema: Any) -> Any:
-    """A field's schema without the titles the framework adds, for comparison only."""
+_SHAPE_KEYS = {"type", "properties", "items", "anyOf", "oneOf", "required", "$ref", "enum", "const"}
+
+
+def _shape(schema: Any) -> Any:
+    """A schema's shape (fields and types), for comparison only. Titles, descriptions and
+    constraints are left out: a provider's schema transform moves them around (``maxLength``
+    into the description, for one), and that is the framework's lowering, not Kedi's."""
 
     if isinstance(schema, dict):
-        return {key: _bare(value) for key, value in schema.items() if key != "title"}
+        return {key: _shape(value) for key, value in schema.items() if key in _SHAPE_KEYS}
     if isinstance(schema, list):
-        return [_bare(item) for item in schema]
+        return [_shape(item) for item in schema]
     return schema
 
 
