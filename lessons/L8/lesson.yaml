@@ -9,8 +9,9 @@ intro: |
   requests a run may send.
 
   Each of these changes the number of requests, so these labs count them. In the fallback lab
-  the scripted primary model fails on purpose. The optional last lab checks a request's size.
-labs: [L8.1, L8.2, L8.3, L8.4]
+  the scripted primary model fails on purpose, first on a single ask and then in the middle
+  of an agent's loop. The optional last lab checks a request's size.
+labs: [L8.1, L8.2, L8.3, L8.5, L8.4]
 reverse:
   lab: L8.3
   target: no-retries
@@ -22,7 +23,8 @@ reverse:
 outro: |
   Kedi counts a request where it reaches a model, not where your program asks. A retry, a
   repeat after a 503 and a fallback attempt are each a request, and a budget counts every one,
-  including those sent before its line. A budget stops the next request before it leaves, and
+  including those sent before its line. A fallback takes over one request with the
+  conversation as it stands: finished tool calls are not run again. A budget stops the next request before it leaves, and
   so does the size check when a request would not fit the model's window.
 
   So far every answer has arrived in one piece. Next: streams, where the answer arrives in

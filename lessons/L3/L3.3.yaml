@@ -1,0 +1,129 @@
+id: L3.3
+title: A record is a schema
+intro: |
+  `~Review(title, score: int, risks: list[str])` declares a record type with three fields; a
+  field without a type, like `title`, is text. The program asks for one `Review` and returns
+  its score. The scripted model answers with a title, the score `4` and one risk.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  ~Review(title, score: int, risks: list[str])
+  [review: Review] << Review the parser change.
+  = `review.score`
+answers:
+  - {title: Parser fix, score: 4, risks: [none]}
+predict:
+  kind: choice
+  question: "The prompt is five words. How does the model learn what a `Review` is?"
+  choices:
+    - text: "Kedi writes the fields into the message, after the prompt."
+      when: "'score' in user(0)"
+    - text: "Kedi adds instructions that describe the record."
+      when: "len(system(0)) > 0"
+    - text: "From the answer schema alone: three named fields with their types, all required."
+      when: "system(0) == [] and user(0) == 'Review the parser change.' and sorted(schema(0)['required']) == ['risks', 'score', 'title']"
+  explain: |
+    From the schema alone. The message is your five words and there are no instructions; the
+    request's third part says the answer must be an object with `title` (text), `score` (a
+    whole number) and `risks` (a list of text), and that all three are required. The field
+    names are the only description the model gets of what each one means, so a name is part
+    of the prompt: `score` asks for less than `merge_readiness_1_to_5` would.
+assert:
+  - "requests == 1 and value == '4'"
+  - "schema(0)['title'] == 'Review'"
+  - "schema(0)['properties']['title']['type'] == 'string'"
+  - "schema(0)['properties']['risks'] == {'items': {'type': 'string'}, 'title': 'Risks', 'type': 'array'}"
+  - "'description' not in schema(0)"
+variants:
+  - id: described
+    label: "Describe the score: `Annotated[int, \"From 1 (reject) to 5 (merge)\"]`"
+    edits:
+      - find: "score: int,"
+        replace: "score: Annotated[int, \"From 1 (reject) to 5 (merge)\"],"
+    ask:
+      kind: choice
+      question: Where does the description reach the model?
+      choices:
+        - text: In the message, after the prompt.
+          when: "'reject' in user(0)"
+        - text: "In the schema, on the `score` field."
+          when: "schema(0)['properties']['score'].get('description') == 'From 1 (reject) to 5 (merge)'"
+        - text: Nowhere. It documents the program for its readers.
+          when: "'reject' not in schema_text(0) and 'reject' not in user(0)"
+    explain: |
+      On the field, as in lab L1.2. A description is the place to say what a name cannot: the
+      scale, the unit, what to do when unsure. It is sent on every request that asks for a
+      `Review`, so it is prompt text you pay for, and usually worth it.
+    assert:
+      - "schema(0)['properties']['score']['description'] == 'From 1 (reject) to 5 (merge)'"
+      - "user(0) == 'Review the parser change.'"
+  - id: defaults
+    label: "Give two fields defaults: `` score: int = `3` `` and `` risks: list[str] = `[]` ``"
+    edits:
+      - find: "~Review(title, score: int, risks: list[str])"
+        replace: "~Review(title, score: int = `3`, risks: list[str] = `[]`)"
+    answers:
+      - {title: Parser fix}
+    ask:
+      kind: choice
+      question: "The model now answers with a title only. What does the program return?"
+      choices:
+        - text: "`3`. A field the model leaves out takes its default."
+          when: "value == '3'"
+        - text: An error. Every field of a record must be in the answer.
+          when: "not ok"
+        - text: "`None`. A missing field is empty."
+          when: "value == 'None'"
+    explain: |
+      `3`. A field with a default is no longer in the schema's `required` list, and the schema
+      tells the model the default, so the model may leave the field out. Defaults turn "the
+      model must decide" into "the model may decide", which is the honest contract for a
+      field that is often unknown.
+    assert:
+      - "value == '3'"
+      - "schema(0)['required'] == ['title']"
+      - "schema(0)['properties']['score']['default'] == 3"
+  - id: missing
+    label: The model answers with a title only
+    answers:
+      - {title: Parser fix}
+    ask:
+      kind: number
+      question: How many requests does the program send?
+      of: requests
+    explain: |
+      One, and the statement fails: `score` and `risks` are required and missing, so the
+      answer does not fit, and direct mode gives no second try unless `> retries:` asks for
+      one (lab L3.1). A provider that enforces the schema would not let a model send this
+      answer at all; Kedi checks it either way.
+    assert:
+      - "requests == 1 and not ok"
+      - "error_type == 'DirectRetriesExhausted'"
+      - "'Field required' in error"
+  - id: nested
+    label: "Make each risk a record of its own: `list[Risk]`"
+    edits:
+      - find: "~Review(title, score: int, risks: list[str])"
+        replace: "~Risk(what, severity: Literal['low', 'high'])\n~Review(title, score: int, risks: list[Risk])"
+    answers:
+      - {title: Parser fix, score: 4, risks: [{what: null input, severity: high}]}
+    ask:
+      kind: choice
+      question: "How does `Risk` reach the model?"
+      choices:
+        - text: "As a second schema, in a second request."
+          when: "requests == 2"
+        - text: "Inside the same schema: `Review` refers to a definition of `Risk` that travels with it."
+          when: "requests == 1 and 'Risk' in schema(0).get('$defs', {})"
+        - text: "It does not. A list of records is sent as a list of text."
+          when: "schema(0)['properties']['risks']['items'] == {'type': 'string'}"
+    explain: |
+      Inside the same schema. `Review` points to a definition of `Risk`, which lists its two
+      fields and the two values `severity` may take. One request still asks for everything.
+      Nesting is how a program asks for structure it can loop over; every level adds to the
+      schema the model has to satisfy at once.
+    assert:
+      - "requests == 1"
+      - "schema(0)['$defs']['Risk']['properties']['severity']['enum'] == ['low', 'high']"
+      - "schema(0)['properties']['risks']['items'] == {'$ref': '#/$defs/Risk'}"
+takeaway: A record type reaches the model as a schema and nothing else. Its field names, types, descriptions and defaults are the whole briefing, so write them for the model as you would write a prompt.

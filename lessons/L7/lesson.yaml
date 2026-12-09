@@ -10,7 +10,7 @@ intro: |
 
   Both labs ask what each model sees. The answers show what a delegation costs, and what can
   and cannot leak into it.
-labs: [L7.1, L7.2]
+labs: [L7.1, L7.2, L7.3]
 reverse:
   lab: L7.1
   target: reference
@@ -21,7 +21,9 @@ outro: |
   write for it is its whole brief. `> task` starts a child without asking the parent's model,
   and every task must be awaited. `> subagent:` on its own hands that decision to the model, as
   tools offered on every request, and a delegation costs the child's request plus one more
-  parent turn to read the result. `> workflow:` trims the tools, or swaps them for a script.
+  parent turn to read the result. `> workflow:` trims the tools, or swaps them for a script. A delegation
+  Kedi refuses (an unknown child, a limit reached) comes back to the model as the call's
+  result, like any tool failure.
 
   Each child is still a model request, and every request can fail, be retried or run over
   budget. Next: budgets, retries and fallbacks, and how Kedi counts the requests they add.

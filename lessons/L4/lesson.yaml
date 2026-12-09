@@ -7,10 +7,11 @@ intro: |
   by the program on its own; others are claims the model judges. The two can look almost the
   same on the page.
 
-  A program can also have more than one request in flight. The second lab runs programs the
-  way `kedi FILE` runs them, with Kedi's default concurrency, and counts how many requests
+  A loop repeats its condition as well as its body, and the second lab counts what that
+  costs. A program can also have more than one request in flight. The last two labs run programs
+  the way `kedi FILE` runs them, with Kedi's default concurrency, and counts how many requests
   overlap.
-labs: [L4.1, L4.2]
+labs: [L4.1, L4.3, L4.2, L4.4]
 reverse:
   lab: L4.1
   target: claim
@@ -23,7 +24,8 @@ outro: |
   A trailing colon keeps a condition in Python: it must give an exact `bool`, and nothing is
   sent. Without the colon the condition is a claim. Kedi renders it like a template and sends
   it with its claim instructions and a yes-or-no schema. A `> loop:` claim works the same way,
-  and is rendered and judged again before every iteration.
+  and is rendered and judged again before every iteration: a loop of *n* passes sends *n* + 1
+  claims before its body sends anything.
 
   Independent calls go out together. You write no operator for it: the dataflow in the program
   is the plan. A call waits for the values it reads, and a line that needs a value now holds

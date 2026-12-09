@@ -1,0 +1,75 @@
+id: L4.4
+title: One call per item
+parallel: true
+intro: |
+  `> loop [city]:` runs its body once per city, and the body asks the model one question. The
+  `> map:` clause after the loop is where each pass uses its answer: here it appends the river
+  to a list. This lab runs the program the way `kedi FILE` does, and counts how many requests
+  are in flight at the same moment.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [cities: list[str]] = `['Paris', 'Rome', 'Madrid']`
+  [rivers: list[str]] = `[]`
+  > loop [city]: `cities`:
+    >> The river that runs through <city> is [river].
+  > map:
+    `rivers.append(river)`
+  = `sorted(rivers)`
+answers:
+  - {for: Paris, river: the Seine}
+  - {for: Rome, river: the Tiber}
+  - {for: Madrid, river: the Manzanares}
+predict:
+  kind: number
+  question: Three requests go out. At most, how many are in flight at the same moment?
+  of: max_in_flight
+  explain: |
+    Three. Kedi first walks the list and starts every pass's request, then runs one `> map:`
+    continuation for each answer as it arrives. No pass reads another's answer, so nothing
+    makes one wait. The three requests take about as long as one; the program returns
+    `sorted(rivers)` because answers may arrive in any order.
+assert:
+  - "requests == 3 and max_in_flight == 3"
+  - "value == \"['the Manzanares', 'the Seine', 'the Tiber']\""
+variants:
+  - id: in-body
+    label: "Use the answer inside the loop's body, with no `> map:`"
+    edits:
+      - find: "> map:\n  `rivers.append(river)`\n"
+        replace: "  [kept] = <river>\n  `rivers.append(kept)`\n"
+    ask:
+      kind: number
+      question: At most, how many requests are in flight at the same moment now?
+      of: max_in_flight
+    explain: |
+      One. A loop runs its passes in order, and each pass now needs its own answer before it
+      can finish, so the next pass cannot start: three requests, one after another. `> map:`
+      is what separates asking from using, and that separation is what lets the asking
+      overlap.
+    assert:
+      - "requests == 3 and max_in_flight == 1"
+  - id: fewer
+    label: "Ask about two cities: `['Paris', 'Rome']`"
+    edits:
+      - find: "`['Paris', 'Rome', 'Madrid']`"
+        replace: "`['Paris', 'Rome']`"
+    answers:
+      - {for: Paris, river: the Seine}
+      - {for: Rome, river: the Tiber}
+    ask:
+      kind: choice
+      question: The second request has the same instructions as the first. Does it repeat them, as far as a provider's cache is concerned?
+      choices:
+        - text: Yes. Identical instructions are always reusable.
+          when: "any(kept(i) > 0 for i in range(requests))"
+        - text: No. The two were sent together, so neither was there for the other to repeat.
+          when: "all(kept(i) == 0 for i in range(requests))"
+    explain: |
+      No. A cache holds what a provider has finished reading, and these two requests left at
+      the same moment. Requests sent together each pay for the whole of their shared start.
+      When that start is long, some programs send one request first and the rest after it.
+    assert:
+      - "requests == 2 and max_in_flight == 2"
+      - "all(kept(i) == 0 for i in range(requests))"
+takeaway: A loop with `> map:` starts every pass's request before it uses any answer, so the requests overlap. Using an answer inside the body makes the passes wait for one another.

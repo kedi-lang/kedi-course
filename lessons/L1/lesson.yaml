@@ -6,13 +6,15 @@ intro: |
   Every lab on these pages is a small Kedi program and the request it sends, computed by Kedi
   itself with a scripted model: nothing here needs a key or costs anything.
 
-  Each lab works the same way. **Predict** first: the reveal stays closed until you pick an
-  answer (or choose to skip). Then **change one thing**: click an underlined line, or a chip
-  under the program, and see what the change does to the request. Guess before each one.
-  Two changes at once teach you about neither.
+  Each lab works the same way. **Predict** first: the run stays closed until you answer (or
+  ask to be shown). Then the lab **changes one thing** at a time and asks what the change
+  does, a different question each time. Two changes at once teach you about neither.
 
-  The blue panel is *what the model sees*: the instruction parts Kedi writes, the messages
-  as they reach the model, the tools it offers and the shape of answer it asks for.
+  The program is in the middle; point at any part of it for Kedi's own note on it, as your
+  editor would show it. On the right is *what the model sees*: each request in the order it
+  went out, as a box that holds the instructions, the messages as they reach the model, the
+  shape its answer must fit and the tools it is offered. What the model sends back sits
+  outside the box. The tabs above the program reopen any run you have seen.
 
   Every program names its mode at the top. `> adapter: pydantic` is *direct mode*: Kedi sends
   the request and takes the answer that comes back. `> agent: pydantic` runs the call as an

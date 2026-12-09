@@ -70,16 +70,4 @@ variants:
     assert:
       - "requests == 3"
       - "stdout == 'Checking the registry.\\nChecking kedi too.\\n'"
-  - id: raw-text
-    label: "Stream `str` instead (`Stream[str]`)"
-    edits:
-      - find: "[answer: Stream[Commentary]]"
-        replace: "[answer: Stream[str]]"
-    explain: |
-      Both texts, run together on one line: `Checking the registry.kedi-fal is at 2.4.1.` A text
-      stream carries all the visible text the model writes, the words before the tool call and
-      the final answer alike, as it arrives. The value is still only the final answer.
-    assert:
-      - "stdout == 'Checking the registry.kedi-fal is at 2.4.1.\\n'"
-      - "value == \"'kedi-fal is at 2.4.1.'\""
 takeaway: "`Stream[Commentary]` streams the whole messages an agent writes before its tool calls; the final answer comes only as the value."

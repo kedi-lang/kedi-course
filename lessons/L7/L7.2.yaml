@@ -35,13 +35,13 @@ predict:
     researcher declares no output), and the coordinator needs one more request to read it and
     answer. Both coordinator requests carry `delegate_task` and five tools for following up on
     children: Kedi cannot know whether the model will delegate, so it offers them on every
-    request, and each schema costs input tokens. Open `delegate_task` under *Tools the model may call*: its description
+    request, and each schema costs input tokens. Open `delegate_task` under *Tools offered*: its description
     lists the children and tells the model that a child does not inherit the parent
     conversation.
 assert:
   - "requests == 3"
   - "system(0) == ['artifacts.instructions'] and system(2) == ['artifacts.instructions']"
-  - "system(1) == ['profile.instructions']"
+  - "system(1) == ['profile.instructions', 'artifacts.instructions']"
   - "system_text(1).startswith('Inspect the evidence before answering.')"
   - "user(0) == 'Is the export endpoint change ready to merge?'"
   - "messages(1) == [{'role': 'user', 'text': 'Check whether the export endpoint change has integration tests.'}]"

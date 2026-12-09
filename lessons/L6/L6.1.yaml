@@ -29,10 +29,10 @@ predict:
     - text: "Either way: `lookup` is in the list of tools, and the answer also has a field for calls."
       when: "'lookup' in tools(0) and answer_schema(0) is not None"
   explain: |
-    Inside its answer. The request offers no tools at all: open *The answer as sent*. Kedi adds
+    Inside its answer. The request offers no tools at all: open *As sent, with Kedi's additions* under *Answer must fit*. Kedi adds
     an optional `kedi_tool_calls` list to the answer it asks for, and its description tells the
     model that each call is run by the program after its answer and that the results do not
-    come back. (The *Answer schema* above it is Kedi's own, from before the list was added.)
+    come back. (The schema above it is Kedi's own, from before the list was added.)
     Kedi validates the whole answer, then runs each call, so `lookup ran for Paris` is printed
     after the model has finished, and `facts about Paris` has nowhere to go. That is what the
     editor's warning says.

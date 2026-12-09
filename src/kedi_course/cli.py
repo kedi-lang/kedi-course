@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         for lab in lesson["labs"]:
             guesses = ", ".join(
-                f"{v['id']}={'/'.join([v['guess'], *v['also']])}"
+                f"{v['id']}={v['guess']}"
                 + (f" [warns {','.join(w['code'] for w in v['facts']['warnings'])}]" if v["facts"]["warnings"] else "")
                 for v in lab["variants"]
             )

@@ -1,0 +1,78 @@
+id: L4.3
+title: A loop asks again
+intro: |
+  `> loop:` repeats its body while its condition holds. This condition has no trailing colon,
+  so it is a claim for the model, and the body asks the model to shorten the sentence and
+  writes the result back to `text` with `:=`. The scripted model shortens the sentence twice
+  (`The quick fox jumps over the dog`, then `The fox jumps`) and judges each claim honestly.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [text] = The quick brown fox jumps over the lazy dog
+  > loop: <text> has more than five words
+    >> Shorten this by a few words: <text> [shorter]
+    [text] := <shorter>
+  = <text>
+answers:
+  - true
+  - {shorter: The quick fox jumps over the dog}
+  - true
+  - {shorter: The fox jumps}
+  - false
+predict:
+  kind: number
+  question: The body runs twice. How many requests does the program send?
+  of: requests
+  explain: |
+    Five. Kedi writes the claim again with the current `text` and sends it before every
+    iteration, the one that ends the loop included: three claims, two of them true, and two
+    requests from the body. Each claim is a request of its own, with Kedi's claim instructions
+    and a yes-or-no schema, and none of them sees the others: a loop is not a conversation.
+    A loop that runs *n* times on a claim sends *n* + 1 claims.
+assert:
+  - "requests == 5"
+  - "value == \"'The fox jumps'\""
+  - "[user(i) for i in (0, 2, 4)] == ['Claim: The quick brown fox jumps over the lazy dog has more than five words', 'Claim: The quick fox jumps over the dog has more than five words', 'Claim: The fox jumps has more than five words']"
+  - "all(system(i) == ['runtime.claim'] and len(messages(i)) == 1 for i in (0, 2, 4))"
+variants:
+  - id: python
+    label: "Count the words in Python: `` > loop: `len(text.split()) > 5`: ``"
+    edits:
+      - find: "> loop: <text> has more than five words"
+        replace: "> loop: `len(text.split()) > 5`:"
+    answers:
+      - {shorter: The quick fox jumps over the dog}
+      - {shorter: The fox jumps}
+    ask:
+      kind: number
+      question: How many requests does the program send now?
+      of: requests
+    explain: |
+      Two, both from the body. The trailing colon keeps the condition in Python, which can
+      count words exactly and for nothing. A claim is for what your program cannot compute,
+      and in a loop its cost is paid on every pass.
+    assert:
+      - "requests == 2"
+      - "value == \"'The fox jumps'\""
+  - id: false-first
+    label: The model judges the first claim false
+    answers:
+      - false
+    ask:
+      kind: choice
+      question: What does the program return?
+      choices:
+        - text: The sentence as it was. The body never ran.
+          when: "requests == 1 and 'lazy dog' in value"
+        - text: The sentence shortened once. A loop runs its body before it checks.
+          when: "requests > 1"
+        - text: An error. A claim that fails stops the program.
+          when: "not ok"
+    explain: |
+      The sentence as it was, after one request. The condition comes first, so a false claim
+      means no pass at all. Nine words are more than five, and a real model may still say no:
+      a claim is a judgment, and the program goes where the judgment sends it.
+    assert:
+      - "requests == 1"
+      - "value == \"'The quick brown fox jumps over the lazy dog'\""
+takeaway: A loop on a claim asks the model before every pass, so each pass costs a request before its body sends anything. Keep a condition in Python when Python can decide it.

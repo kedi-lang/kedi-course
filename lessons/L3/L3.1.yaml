@@ -49,10 +49,12 @@ variants:
       - find: "> adapter: pydantic"
         replace: "> agent: pydantic"
     explain: |
-      Also two requests, and `count` is `3`. Pydantic AI's agent loop gives an answer that does
-      not validate one more try by default. The framework writes that correction in its own
-      words, so the panel shows a notice in its place, not Kedi's `The answer did not validate`.
-      In agent mode `> retries: n` replaces the framework's default.
+      Also two requests, and `count` is `3`. An agent runs a loop, and the loop gives an answer
+      that does not validate one more try by default. The correction in request 2 is the
+      validation errors themselves, as Pydantic AI's loop writes them; in direct mode Kedi
+      writes the sentence, `The answer did not validate`. Either way the model reads its own
+      answer, then what was wrong with it, and answers again: a correction is a message, and it
+      costs a request. In agent mode `> retries: n` replaces the loop's default.
     assert:
       - "requests == 2"
       - "value == '3'"

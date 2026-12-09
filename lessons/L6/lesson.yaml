@@ -1,7 +1,7 @@
 id: L6
 number: 6
 title: Tools and approvals
-summary: Where a tool's result goes depends on the mode, and every call passes approval first. See how the model is offered a tool, and what Kedi does when nobody approves a call.
+summary: Where a tool's result goes depends on the mode, and every call passes approval first. See how the model is offered a tool, what each turn of an agent's loop sends, and what Kedi does with a result too large to send.
 intro: |
   `> use:` offers a procedure (an `@name(...):` block of Kedi that returns its `= ...` line) or a Python function from the program's first block to
   the model as a tool. A procedure's parameters become the arguments the model writes, its
@@ -13,7 +13,7 @@ intro: |
   (`read_only`, `mutating` or `sensitive`), and a call that is not read-only needs an approval.
   Most tools in these labs print a line when their body runs, so the *Printed* box tells you
   whether it ran.
-labs: [L6.1, L6.2, L6.3, L6.4]
+labs: [L6.1, L6.2, L6.5, L6.3, L6.6, L6.4, L6.7]
 reverse:
   lab: L6.3
   target: direct
@@ -28,5 +28,10 @@ outro: |
   with `[x @tool]`, never back to the model. An agent reads each result, and it can correct its
   arguments after a failure that better arguments can fix. Every call passes approval first: a
   tool is `mutating` unless it declares otherwise, and without a policy a mutating call is
-  denied. Next: subagents, where a model hands work to another agent with its own instructions
+  denied.
+
+  An agent's loop sends the whole conversation again on every turn, so a run's cost is mostly
+  text the model was already sent: calls asked for together share a turn, a large result can
+  stay in the program as an artifact, and code mode moves whole chains of calls out of the
+  conversation. Next: subagents, where a model hands work to another agent with its own instructions
   and tools.

@@ -1,0 +1,139 @@
+id: L5.4
+title: What a second request repeats
+intro: |
+  With history on, the second ask is sent with the first question and its answer in front of
+  it. Providers keep a cache of the prompts they have just read, and they match a new request
+  against it from its first character on: what matters is how much of a request is an earlier
+  one, word for word, before the two part ways. The panel measures that for every request.
+  Here the model answers `The Loire.` and then `About 1,006.`
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > history: enabled
+  > instructions: Be brief.
+  [river] << Name a river in France.
+  [length] << How long is it, in kilometres?
+  = <river> <length>
+answers:
+  - {text: The Loire.}
+  - {text: "About 1,006."}
+predict:
+  kind: choice
+  question: How much of request 2 is request 1, word for word?
+  choices:
+    - text: None of it. Kedi writes each request anew, so no two start the same way.
+      when: "kept(1) == 0"
+    - text: Only the instructions. The messages are written again for the new question.
+      when: "kept(1) > 0 and continues(1) is None"
+    - text: All of request 1, in the same order. The answer and the new question come after it.
+      when: "continues(1) == 0"
+  explain: |
+    All of it. Kedi does not rewrite a conversation, it adds to its end: request 2 is request 1
+    (the instructions and the first question), then the model's answer, then the new question.
+    So the 32 characters of request 1 are the start of request 2, and a provider's cache can
+    reuse them; only the 40 characters after them are new to it. This is the shape every long
+    conversation relies on. (Providers cache only a prefix above a minimum size, about a
+    thousand tokens for most, so a request this small is never cached. The shape is the point.)
+assert:
+  - "requests == 2"
+  - "size(0) == 32 and size(1) == 72"
+  - "continues(1) == 0 and kept(1) == 32"
+  - "[m['role'] for m in messages(1)] == ['user', 'model', 'user']"
+variants:
+  - id: typed
+    label: "Ask for the length as a number: `[length: int]`"
+    edits:
+      - find: "[length] << How long is it, in kilometres?"
+        replace: "[length: int] << How long is it, in kilometres?"
+    answers:
+      - {text: The Loire.}
+      - 1006
+    ask:
+      kind: choice
+      question: Request 2 still replays the conversation. Where does it stop being request 1 now?
+      choices:
+        - text: Nowhere. It still starts with all of request 1.
+          when: "continues(1) == 0"
+        - text: At the new question, as before.
+          when: "stops(1) == 'messages' and continues(1) is None"
+        - text: From the top. It carries an answer schema now, which a provider reads ahead of the conversation, and request 1 had none.
+          when: "stops(1) == 'answer schema'"
+    explain: |
+      From the top. The three messages are the same as before, but a typed answer sends a
+      schema. Kedi sends it as a tool definition, and providers match tool definitions before
+      the instructions and the messages: one documents its cache order as tools, system,
+      messages, another lists tool schemas among what changes the cached prefix. Request 1
+      had no schema, so nothing of it is a prefix of request 2. Changing what you ask *for*
+      in the middle of a conversation costs the whole prefix, however little the words change.
+    assert:
+      - "value == \"'The Loire. 1006'\""
+      - "len(messages(1)) == 3"
+      - "stops(1) == 'answer schema' and kept(1) == 0"
+  - id: instructions
+    label: Give the second ask its own instructions
+    edits:
+      - find: "[length] << How long is it, in kilometres?"
+        replace: "> instructions: Answer with a number.\n[length] << How long is it, in kilometres?"
+    answers:
+      - {text: The Loire.}
+      - {text: "1,006"}
+    ask:
+      kind: number
+      question: How many messages does request 2 hold now?
+      of: "len(messages(1))"
+    explain: |
+      Still three: new instructions do not start a new conversation, so the first question and
+      its answer are replayed under them. But the instructions come before every message, and
+      they are no longer `Be brief.` The prefix breaks there, ahead of the first message, so
+      a cache would have to read the whole conversation again. Instructions that change from
+      one request to the next, such as the time of day written into them, do this on every
+      request.
+    assert:
+      - "len(messages(1)) == 3"
+      - "stops(1) == 'instructions' and kept(1) == 0"
+      - "system_text(1) == 'Answer with a number.'"
+  - id: no-history
+    label: "Remove `> history: enabled`"
+    edits:
+      - find: "> history: enabled\n"
+        replace: ""
+    ask:
+      kind: choice
+      question: What does request 2 repeat now?
+      choices:
+        - text: Nothing. Without history the two requests have nothing in common.
+          when: "kept(1) == 0"
+        - text: Only the instructions. They are the same, and the first message already differs.
+          when: "kept(1) == size(1, 'system') and len(messages(1)) == 1"
+        - text: All of request 1, as before.
+          when: "continues(1) == 0"
+    explain: |
+      Only the instructions. Each ask is now a conversation of its own, so request 2 holds one
+      message, and the model is asked how long "it" is without knowing what it is. The two
+      requests still open with the same nine characters, `Be brief.`: text that stays fixed
+      at the head of every request is reusable even between calls that share nothing else.
+    assert:
+      - "len(messages(1)) == 1"
+      - "kept(1) == 9 and continues(1) is None"
+  - id: reworded
+    label: Ask the first question in other words
+    edits:
+      - find: "[river] << Name a river in France."
+        replace: "[river] << Which French river is the longest?"
+    ask:
+      kind: choice
+      question: Request 2 follows request 1 again. Is all of request 1 still its start?
+      choices:
+        - text: Yes. Each run builds on its own first request, whatever its words are.
+          when: "continues(1) == 0"
+        - text: No. The first question changed, so the two requests now differ.
+          when: "continues(1) is None"
+    explain: |
+      Yes. A prefix is measured between the requests of one run, and this run's request 2 still
+      starts with its own request 1. What the change costs is across runs: a cache that had
+      read yesterday's wording would find nothing to reuse past the instructions. Keep the
+      part of a prompt that varies at its end, and the part that stays fixed at its start.
+    assert:
+      - "continues(1) == 0"
+      - "user(0) == 'Which French river is the longest?'"
+takeaway: With history on, a request is the one before it plus what came next, and that repeated start is what a provider's cache can reuse. A change to the instructions, the tools or the answer schema breaks it at the head; new text at the end leaves it whole.

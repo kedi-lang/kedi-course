@@ -4,11 +4,12 @@ title: Types are contracts
 summary: A schema tells the model what to send. See what Kedi does with an answer that does not fit, and what bounds and allowed values add.
 intro: |
   L1 showed that a type goes to the schema, not into the sentence. A schema tells the model
-  what to send. This lesson asks what happens when the model sends something else.
+  what to send. The first two labs ask what happens when the model sends something else.
+  The last reads a record type as the model does, where the schema is all it gets.
 
-  In each lab the scripted model's first answer is off and its second is fine. Watch how many
-  requests the program sends, and who decides whether there is a second one.
-labs: [L3.1, L3.2]
+  In the first two the scripted model's first answer is off and its second is fine. Watch how
+  many requests the program sends, and who decides whether there is a second one.
+labs: [L3.1, L3.2, L3.3]
 reverse:
   lab: L3.1
   target: retry
@@ -17,10 +18,12 @@ reverse:
     The second request carries Kedi's own correction, `The answer did not validate`, and there
     are no artifact instructions or tools, so it is still direct mode, with `> retries: 1`. An
     agent also sends twice, but with its artifact instructions and tools, and with the
-    framework's retry notice instead of Kedi's correction.
+    validation errors as its loop writes them instead of Kedi's sentence.
 outro: |
-  A type is a contract Kedi enforces. The schema tells the model what fits, and Kedi checks the
+  A type is a contract Kedi enforces, and for a record the schema is the whole briefing:
+  field names, types, descriptions and defaults are prompt text. The schema tells the model
+  what fits, and Kedi checks the
   answer against the same type, bounds and allowed values included. In direct mode an answer
   that does not fit stops the statement after one request, unless `> retries:` asks for more;
-  an agent brings the framework's own retry. Next: control flow, where a condition can be plain
+  an agent's loop brings one retry of its own. Next: control flow, where a condition can be plain
   Python or a claim the model judges, and statements that run at the same time.

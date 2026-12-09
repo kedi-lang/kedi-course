@@ -49,16 +49,17 @@ predict:
   explain: |
     Two, one per child. `> task` admits a child directly, so the coordinator's model is never
     asked: the program has already decided who does the work. Both children start before the
-    first `> await`, so either may reach the model first. Each child starts a fresh conversation: one instruction part, its own
-    profile's (Kedi's artifact contract sits inside that part here, not in a part of its own as
-    in lesson 5), and its task text with `<change>` filled in. `secret` is a parent variable no
+    first `> await`, so either may reach the model first. Each child starts a fresh
+    conversation: its own profile's instructions, Kedi's artifact contract, and its task text
+    with `<change>` filled in. `secret` is a parent variable no
     prompt names, so it stays behind. The reviewer's `> output: list[str]` becomes Kedi's
     `KediSubagentResult` schema: the list goes in `final_result`, beside a short `task_summary`
     of what the child did. The summarizer declares no output, so it gets no schema:
     `summary.output` is `None` and its text is in `summary.task_summary`.
 assert:
   - "requests == 2"
-  - "all(system(i) == ['profile.instructions'] for i in range(requests))"
+  - "all('artifacts.instructions' in system(i) for i in range(requests))"
+  - "sorted(len(system(i)) for i in range(requests)) == [1, 2]"
   - "all('<ArtifactInstructions>' in system_text(i) for i in range(requests))"
   - "any(system_text(i).startswith('Review only the supplied change.') for i in range(requests))"
   - "sorted(users()) == ['List the gaps in the tests for Add an export endpoint with unit tests but no integration coverage.', 'Summarize Add an export endpoint with unit tests but no integration coverage.']"

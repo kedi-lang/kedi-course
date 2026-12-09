@@ -1,46 +1,151 @@
-"""Click every lab and variant of the built site at 1366 and 360 px; report JS errors and overflow.
+"""Walk every lab of the built site at 1366 and 360 px; report JS errors and overflow.
+
+Each lab is opened from its tab and stepped to its end with "Show me", so every question, every
+run and the lesson's closing lab are drawn once.
 
 Run after `kedi-course build`: `.venv/bin/python tests/browser_smoke.py` (needs `playwright install chromium-headless-shell`).
 """
-import asyncio, sys
+import sys
 from pathlib import Path
-from playwright.async_api import async_playwright
+
+from playwright.sync_api import sync_playwright
+
 SITE = Path("site").resolve()
-async def drive(page, url, width):
+WIDE = """() => {
+  const wide = (el) => el.scrollWidth > el.clientWidth + 1;
+  return wide(document.documentElement) || [...document.querySelectorAll('.pane, .coach, .bar')].some(wide);
+}"""
+
+
+def drive(page, url):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-    await page.goto(url)
-    labs = page.locator("section.lab[id^='lab-']")
-    n = await labs.count()
-    variants = 0
-    for i in range(n):
-        lab = labs.nth(i)
-        if not await lab.is_visible():
-            await page.locator("details.more > summary").first.click()
-        await lab.get_by_role("button", name="Skip and show me").click()
-        chips = lab.locator(".chip[data-id]")
-        for k in range(await chips.count()):
-            await chips.nth(k).click()
-            guess = lab.get_by_role("button", name="A different result")
-            if await guess.count():
-                await guess.click()
-            variants += 1
-            if not await lab.locator(".change-note .verdict").count():
-                errors.append(f"lab {i} chip {k}: no verdict")
-    rev = page.locator("section[aria-labelledby='reverse-title'] .choice")
-    if await rev.count():
-        await rev.first.click()
-    overflow = await page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-    return n, variants, overflow, errors
-async def main():
-    async with async_playwright() as p:
-        b = await p.chromium.launch()
-        for width in (1366, 360):
-            for d in sorted(SITE.glob("L*/index.html"), key=lambda x: int(x.parent.name[1:])):
-                page = await b.new_page(viewport={"width": width, "height": 900})
-                n, v, over, errs = await drive(page, d.as_uri(), width)
-                print(f"{width} {d.parent.name}: labs={n} variants={v} overflow={over}px errors={errs[:2]}")
-                await page.close()
-        await b.close()
-asyncio.run(main())
+    page.goto(url)
+    tabs = page.locator(".lab-pick")
+    labs = tabs.count()
+    steps = 0
+    for index in range(labs):
+        tabs.nth(index).click()
+        for _ in range(40):
+            coach = page.locator(".coach")
+            if coach.get_attribute("data-asking") == "true":
+                page.locator(".btn.alt").click()
+            elif page.locator(".coach .tally").count():
+                break
+            else:
+                page.locator(".btn.go").click()
+            steps += 1
+            if page.evaluate(WIDE):
+                errors.append(f"lab {index} step {coach.get_attribute('data-step')}: wider than the screen")
+        else:
+            errors.append(f"lab {index}: no end after 40 steps")
+        if not page.locator(".rq, .nothing").count():
+            errors.append(f"lab {index}: no run on show at its end")
+    return labs, steps, errors
+
+
+def answering(browser) -> list[str]:
+    """Answer one question of each kind, right and wrong, and reload in the middle of a lab."""
+
+    problems = []
+    page = browser.new_page(viewport={"width": 1366, "height": 820})
+    page.on("pageerror", lambda e: problems.append(str(e)))
+    verdict = lambda: page.locator(".fb .lead").inner_text()  # noqa: E731
+
+    def expect(what, got, want):
+        if got != want:
+            problems.append(f"{what}: {got!r}, expected {want!r}")
+
+    # an order question, put right: move each part up to its place
+    page.goto((SITE / "L5/index.html").as_uri())
+    page.evaluate("localStorage.clear()")
+    page.reload()
+    page.locator(".btn.go").click()
+    for place, part in enumerate(page.evaluate("KC.data.labs[0].prediction.answer")):
+        while page.evaluate("[...document.querySelectorAll('.order li button:first-of-type')].map((b) => b.dataset.key.slice(3))").index(part) > place:
+            page.locator(f'[data-key="up:{part}"]').click()
+    page.locator(".btn.go").click()
+    expect("order, put right", verdict(), "Right.")
+
+    # a number by keyboard, wrong and then kept across a reload
+    page.goto((SITE / "L3/index.html").as_uri())
+    page.locator(".btn.go").click()
+    page.keyboard.press("2")
+    page.keyboard.press("Enter")
+    expect("number, wrong", verdict(), "Not quite.")
+    page.reload()
+    expect("step after a reload", page.locator(".coach").get_attribute("data-step"), "1")
+    expect("verdict after a reload", verdict(), "Not quite.")
+    expect("run on show after a reload", page.locator(".rq").count() > 0, True)
+
+    # a line picked in the program: walk lab 3.2 to its line question
+    page.locator('[data-key="lab:L3.2"]').click()
+    for _ in range(20):
+        if page.locator(".code.picking").count():
+            break
+        (page.locator(".btn.alt") if page.locator(".coach").get_attribute("data-asking") == "true" else page.locator(".btn.go")).click()
+    else:
+        problems.append("lab 3.2: no line question")
+    line = page.evaluate("KC.questions(KC.data.labs.find((lab) => lab.id === 'L3.2')).find((q) => q.type === 'line').answer")
+    page.locator(f'.row[data-n="{line}"]').click()
+    page.locator(".btn.go").click()
+    expect("line, picked in the program", verdict(), "Right.")
+
+    # a choice, wrong: the reason it is wrong shows under it
+    page.goto((SITE / "L7/index.html").as_uri())
+    page.locator(".btn.go").click()
+    page.keyboard.press("1")
+    page.keyboard.press("Enter")
+    expect("choice, wrong", verdict(), "Not quite.")
+    expect("why under the wrong choice", page.locator(".opt.is-wrong .why").count(), 1)
+
+    # the home page goes on where the reader was, and its own lab draws what a lesson draws
+    page.locator('[data-key="lab:L7.2"]').click()
+    page.goto((SITE / "index.html").as_uri())
+    expect("start button", page.locator("#start").inner_text(), "Continue lesson 7")
+    expect("start button's link", page.locator("#start").get_attribute("href"), "L7/index.html#L7.2")
+    page.locator(".try .opt").last.click()   # the choice that carries a reason
+    page.locator('.try [data-key="go"]').click()
+    expect("home lab, wrong", page.locator(".try .fb .lead").inner_text(), "Not quite.")
+    expect("home lab, why under the wrong choice", page.locator(".try .opt.is-wrong .why").count(), 1)
+    expect("home lab, short instruction parts open", page.locator(".try .seen details.fold[open]").count(), 1)
+    page.close()
+    return problems
+
+
+def main() -> int:
+    failed = False
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        problems = answering(browser)
+        print(f"answering: {problems or 'ok'}")
+        failed = bool(problems)
+        for width, height in ((1366, 820), (360, 740)):
+            context = browser.new_context(viewport={"width": width, "height": height}, has_touch=width < 900)
+            home = context.new_page()
+            home_errors = []
+            home.on("pageerror", lambda e: home_errors.append(str(e)))
+            home.goto((SITE / "index.html").as_uri())
+            lessons = home.locator(".lessons a").count()
+            out = home.locator(".home-bar .out a").count()
+            # the lab on the page: answer it, and the request opens beside it
+            home.locator(".try .opt").first.click()
+            home.locator('.try [data-key="go"]').click()
+            tried = home.locator(".try .fb").count() and home.locator(".try .seen").count()
+            wide = home.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1")
+            print(f"{width} home: lessons={lessons} links={out} lab={'ok' if tried else 'no run'} wide={wide} errors={home_errors}")
+            failed = failed or bool(home_errors) or not lessons or not out or not tried or wide
+            for directory in sorted(SITE.glob("L*"), key=lambda d: int(d.name[1:])):
+                page = context.new_page()
+                labs, steps, errors = drive(page, (directory / "index.html").as_uri())
+                page.close()
+                print(f"{width} {directory.name}: labs={labs} steps={steps} errors={errors}")
+                failed = failed or bool(errors) or not labs
+            context.close()
+        browser.close()
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

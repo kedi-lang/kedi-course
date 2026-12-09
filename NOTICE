@@ -5,3 +5,9 @@ The course's predict-then-reveal cards and its "change one thing" method follow 
 Pydantic's AI harness engineering course (https://github.com/DouweM/ai-harness-course),
 MIT License, Copyright (c) Pydantic Services Inc. 2026 to present. The code, prose and labs in
 this repository are our own.
+
+Fonts in web/fonts, each under the SIL Open Font License 1.1 (https://openfontlicense.org):
+Geist and Geist Mono, Copyright 2024 The Geist Project Authors
+(https://github.com/vercel/geist-font);
+Bricolage Grotesque, Copyright 2022 The Bricolage Grotesque Project Authors
+(https://github.com/ateliertriay/bricolage).

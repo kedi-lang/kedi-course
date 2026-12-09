@@ -24,14 +24,16 @@ from typing import Any
 import yaml
 from markdown_it import MarkdownIt
 
+from lsprotocol import types as lsp
+
 from kedi import __version__ as KEDI_VERSION
 from kedi.idle_input import _TOKEN_STYLES
-from kedi.lsp.features import SEMANTIC_TOKEN_TYPES, compute_semantic_tokens_full
+from kedi.lsp.features import SEMANTIC_TOKEN_TYPES, compute_diagnostics, compute_hover, compute_semantic_tokens_full
 
-from .harness import ProgramDidNotFinish, run
+from .harness import FIXED_RULES, SHOWN_FIXED, ProgramDidNotFinish, run
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # of the page data; answers a reader's browser kept for another version are dropped
 PREDICTION_KINDS = {"choice", "number", "order", "line"}
 GUESSES = ("same", "different", "fails")
 
@@ -85,15 +87,88 @@ def highlight(source: str) -> list[str]:
     return rendered
 
 
+def editor_notes(source: str) -> dict[str, Any]:
+    """What Kedi's language server says about a program, as an editor would show it: the hover
+    text of every token and statement, and the diagnostics.
+
+    ``texts`` holds each distinct hover text once, as HTML. Each line names the text of the
+    statement it belongs to (``stmt``) and the character ranges that have a text of their own
+    (``segs``: start, end, text). Where ranges nest, the innermost wins."""
+
+    lines = source.rstrip("\n").split("\n")
+    texts: list[str] = []
+    seen: dict[str, int] = {}
+
+    def text_id(markdown: str) -> int:
+        if markdown not in seen:
+            seen[markdown] = len(texts)
+            texts.append(_md(markdown))
+        return seen[markdown]
+
+    statements: list[tuple[int, int] | None] = [None] * len(lines)  # (lines covered, text id)
+    tokens: list[dict[tuple[int, int], int]] = [{} for _ in lines]
+    for number, line in enumerate(lines):
+        for column, char in enumerate(line):
+            if char.isspace():
+                continue
+            hover = compute_hover(source, None, lsp.Position(line=number, character=column))
+            if hover is None or hover.range is None:
+                continue
+            start, end = hover.range.start, hover.range.end
+            found = text_id(hover.contents.value)
+            if start.line == end.line:
+                tokens[number][(start.character, end.character)] = found
+                continue
+            last = end.line if end.character else end.line - 1
+            span = last - start.line + 1
+            for covered in range(start.line, min(last, len(lines) - 1) + 1):
+                held = statements[covered]
+                if held is None or span < held[0]:
+                    statements[covered] = (span, found)
+
+    rows = []
+    for number, line in enumerate(lines):
+        owner = [
+            min((r for r in tokens[number] if r[0] <= column < r[1]), key=lambda r: r[1] - r[0], default=None)
+            for column in range(len(line))
+        ]
+        segments: list[list[int]] = []
+        for column, held in enumerate(owner):
+            if held is None:
+                continue
+            found = tokens[number][held]
+            if segments and segments[-1][1] == column and segments[-1][2] == found and owner[column - 1] == held:
+                segments[-1][1] = column + 1
+            else:
+                segments.append([column, column + 1, found])
+        statement = statements[number]
+        rows.append({"stmt": statement[1] if statement else None, "segs": segments})
+
+    diagnostics = [
+        {
+            "l1": d.range.start.line,
+            "c1": d.range.start.character,
+            "l2": d.range.end.line,
+            "c2": d.range.end.character,
+            "severity": lsp.DiagnosticSeverity(d.severity).name.lower() if d.severity else "warning",
+            "code": str(d.code or ""),
+            "message": d.message,
+        }
+        for d in compute_diagnostics(source, None)
+    ]
+    return {"texts": texts, "lines": rows, "diags": diagnostics}
+
+
 # ------------------------------------------------------------------ facts and expressions
 
 
 class Facts:
     """One run's facts, as lab expressions read them (``requests == 1``, ``user(0)``, ...)."""
 
-    def __init__(self, data: dict[str, Any], source: str = "") -> None:
+    def __init__(self, data: dict[str, Any], source: str = "", base: Facts | None = None) -> None:
         self.data = data
         self.source = source
+        self.base = base  # A variant's facts can ask about the base run: ``was["requests"]``.
 
     def scope(self) -> dict[str, Any]:
         data = self.data
@@ -105,7 +180,16 @@ class Facts:
                 raise LabError(f"request {index} was never sent ({len(requests)} sent)")
             return requests[index]
 
+        def repeat(index: int) -> dict[str, Any]:
+            return request(index)["repeat"] or {}
+
         return {
+            **({"was": self.base.scope()} if self.base is not None else {}),
+            "size": lambda i=0, part="total": request(i)["size"][part],
+            "sent": sum(r["size"]["total"] for r in requests),
+            "kept": lambda i: repeat(i).get("chars", 0),
+            "stops": lambda i: repeat(i).get("stops"),
+            "continues": lambda i: repeat(i)["of"] if repeat(i).get("whole") else None,
             "requests": len(requests),
             "renders": data["renders"],
             "ok": outcome["kind"] == "value",
@@ -145,6 +229,7 @@ class Facts:
             "str": str,
             "min": min,
             "max": max,
+            "sum": sum,
         }
 
     def eval(self, expression: str, where: str) -> Any:
@@ -194,34 +279,20 @@ def _apply(base: str, edits: list[dict[str, str]], where: str) -> str:
 
 
 def _diff(base: str, variant: str) -> dict[str, Any]:
-    """Which base lines a variant changes (its spot) and its lines marked against the base."""
+    """A variant's lines marked against the base, and the base lines it removes."""
 
     base_lines, lines = base.split("\n"), variant.split("\n")
     matcher = difflib.SequenceMatcher(a=base_lines, b=lines, autojunk=False)
-    changed: list[int] = []
     marks = ["same"] * len(lines)
     removed: list[dict[str, Any]] = []
     for tag, a1, a2, b1, b2 in matcher.get_opcodes():
         if tag == "equal":
             continue
-        changed.extend(range(a1, a2) if a2 > a1 else [min(a1, len(base_lines) - 1)])
         for index in range(b1, b2):
             marks[index] = "added"
         for index in range(a1, a2):
             removed.append({"before": b1, "line": base_lines[index]})
-    return {"spot": min(changed) if changed else None, "marks": marks, "removed": removed}
-
-
-def _spot(base: str, edits: list[dict[str, str]]) -> dict[str, int]:
-    """The base line a reader clicks to make a change: where its first edit's text begins."""
-
-    for edit in edits:
-        find = edit["find"]
-        start = base.find(find)
-        if start >= 0:
-            start += len(find) - len(find.lstrip())
-            return {"spot": base.count("\n", 0, start)}
-    return {}
+    return {"marks": marks, "removed": removed}
 
 
 def _check_keys(data: dict[str, Any], allowed: set[str], required: set[str], where: str) -> None:
@@ -253,12 +324,13 @@ def build_lab(path: Path) -> dict[str, Any]:
     prediction = _prediction(raw["predict"], base, base_source, where)
 
     variants = []
+    editor = {"base": editor_notes(base_source)}
     seen_ids = set()
     if not 2 <= len(raw["variants"]) <= 5:
         raise LabError(f"{where}: a lab has 2 to 5 variants")
     for entry in raw["variants"]:
         vwhere = f"{where} variant {entry.get('id')!r}"
-        _check_keys(entry, {"id", "label", "explain", "edits", "answers", "assert"}, {"id", "label", "explain"}, vwhere)
+        _check_keys(entry, {"id", "label", "explain", "edits", "answers", "assert", "ask"}, {"id", "label", "explain"}, vwhere)
         if entry["id"] in seen_ids:
             raise LabError(f"{vwhere}: duplicate id")
         seen_ids.add(entry["id"])
@@ -267,21 +339,22 @@ def build_lab(path: Path) -> dict[str, Any]:
         answers = entry.get("answers", raw.get("answers"))
         if source == base_source and answers == raw.get("answers"):
             raise LabError(f"{vwhere}: a variant changes the program, or the model's answers")
-        facts = Facts(_run(source, answers, parallel, cwd, vwhere), source)
+        facts = Facts(_run(source, answers, parallel, cwd, vwhere), source, base)
         for expression in entry.get("assert") or []:
             if not facts.eval(expression, f"{vwhere} assert"):
                 raise LabError(f"{vwhere}: assertion failed: {expression}")
-        guess, also = _guess(base, facts)
+        guess = _guess(base, facts)
+        editor[entry["id"]] = editor["base"] if source == base_source else editor_notes(source)
         variants.append(
             {
                 "id": entry["id"],
                 "label": _md_inline(entry["label"]),
                 "explain": _md_inline(entry["explain"]),
                 "lines": highlight(source.rstrip("\n")),
-                "diff": {**_diff(base_source.rstrip("\n"), source.rstrip("\n")), **_spot(base_source, edits)},
+                "diff": _diff(base_source.rstrip("\n"), source.rstrip("\n")),
                 "model_only": source == base_source,
                 "guess": guess,
-                "also": also,
+                **({"ask": _prediction(entry["ask"], facts, source, f"{vwhere} ask")} if entry.get("ask") else {}),
                 "facts": facts.data,
             }
         )
@@ -297,30 +370,31 @@ def build_lab(path: Path) -> dict[str, Any]:
         "prediction": prediction,
         "facts": base.data,
         "variants": variants,
+        "editor": editor,
     }
 
 
 def _run(source: str, answers: Any, parallel: bool, cwd: str, where: str) -> dict[str, Any]:
     try:
-        return run(source, answers, parallel=parallel, cwd=cwd)
+        facts = run(source, answers, parallel=parallel, cwd=cwd, intended=True)
     except ProgramDidNotFinish as exc:
         raise LabError(f"{where}: {exc}") from None
+    if facts["synthetic"]:
+        raise LabError(f"{where}: a request went past the scripted answers ({len(facts['requests'])} sent); script every one")
+    return facts
 
 
 def _fails_before_sending(facts: Facts) -> bool:
     return facts.data["outcome"]["kind"] == "error" and not facts.data["requests"]
 
 
-def _guess(base: Facts, variant: Facts) -> tuple[str, list[str]]:
-    """How a variant's result compares with the base's: the reader's one-tap guess, and any
-    other guess that is also right (a variant that fails before sending, on a base that does
-    too but differently, is also a different result)."""
+def _guess(base: Facts, variant: Facts) -> str:
+    """How a variant's result compares with the base's: the same, different, or a failure
+    before anything is sent. The page's derived questions start from it."""
 
     if variant.signature() == base.signature():
-        return "same", []
-    if _fails_before_sending(variant):
-        return "fails", ["different"] if _fails_before_sending(base) else []
-    return "different", []
+        return "same"
+    return "fails" if _fails_before_sending(variant) else "different"
 
 
 def _prediction(spec: dict[str, Any], base: Facts, source: str, where: str) -> dict[str, Any]:
@@ -408,7 +482,6 @@ def build_lesson(directory: Path) -> dict[str, Any]:
             "question": _md_inline(spec.get("question", "Which one change gives this result?")),
             "choices": [variant["label"] for variant in lab["variants"]],
             "answer": [variant["id"] for variant in lab["variants"]].index(spec["target"]),
-            "facts": targets[0]["facts"],
             "explain": _md_inline(spec.get("explain", "")),
         }
     return {
@@ -424,6 +497,8 @@ def build_lesson(directory: Path) -> dict[str, Any]:
 
 
 def _page(title: str, body: str, *, depth: int, data: dict[str, Any] | None = None) -> str:
+    """One page of the site. A lesson page is an empty shell and its data; the script draws it."""
+
     prefix = "../" * depth
     payload = ""
     if data is not None:
@@ -437,48 +512,97 @@ def _page(title: str, body: str, *, depth: int, data: dict[str, Any] | None = No
 <title>{html.escape(title)} · Kedi course</title>
 <link rel="stylesheet" href="{prefix}assets/course.css">
 </head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="topbar"><a class="brand" href="{prefix}index.html">Kedi course</a><span class="topbar-meta">Computed offline against Kedi {KEDI_VERSION}</span></header>
-<main id="main">
 {body}
-</main>
-<footer class="foot">Every result on this page was computed offline by Kedi {KEDI_VERSION} with a scripted model: no key, no cost. To see what your own program sends, run <code>kedi-course run FILE</code>.</footer>
 {payload}<script src="{prefix}assets/course.js"></script>
 </body>
 </html>
 """
 
 
+def _home(lessons: list[dict[str, Any]]) -> str:
+    """The home page, from ``web/home.yaml``: a start button, one real lab to try on the page,
+    the questions the course teaches a reader to answer (each linked to its lab), and the lessons."""
+
+    spec = yaml.safe_load((ROOT / "web" / "home.yaml").read_text())
+    labs = {lab["id"]: (lesson, lab) for lesson in lessons for lab in lesson["labs"]}
+
+    def lab_of(lab_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        if lab_id not in labs:
+            raise LabError(f"web/home.yaml names lab {lab_id!r}, and the course has none")
+        return labs[lab_id]
+
+    def link(lab_id: str) -> str:
+        return f'{lab_of(lab_id)[0]["id"]}/index.html#{lab_id}'
+
+    def head(section: dict[str, Any]) -> str:
+        return f'<h2>{_md_inline(section["title"])}</h2><p class="sub">{_md_inline(section["text"])}</p>'
+
+    lesson, sample = lab_of(spec["sample"])
+    total = sum(len(item["labs"]) for item in lessons)
+    questions = "".join(
+        f'<li><a href="{link(item["lab"])}"><b>{_md_inline(item["text"])}</b>'
+        f'<span>Lab {item["lab"][1:]}, {lab_of(item["lab"])[1]["title"]}</span></a></li>'
+        for item in spec["questions"]["items"]
+    )
+    needs = "".join(f'<li><b>{_md_inline(item["title"])}</b>{_md_inline(item["text"])}</li>' for item in spec["needs"]["items"])
+    items = "".join(
+        f'<li data-lesson="{item["id"]}" data-labs="{len(item["labs"])}"><span class="num">{item["number"]}</span>'
+        f'<a href="{item["id"]}/index.html">{html.escape(item["title"])}</a>'
+        f'<span class="count">{sum(not lab["optional"] for lab in item["labs"])} labs'
+        + (f', {sum(lab["optional"] for lab in item["labs"])} optional' if any(lab["optional"] for lab in item["labs"]) else "")
+        + f' <span class="progress"></span></span><p>{item["summary"]}</p></li>'
+        for item in lessons
+    )
+    real = "".join(f"<p>{_md_inline(text.replace('{kedi}', KEDI_VERSION))}</p>" for text in spec["real"]["text"])
+    links = "".join(f'<a href="{html.escape(item["href"])}">{html.escape(item["text"])}</a>' for item in spec["links"])
+    # The lab to try, as its own page shows it, without what only that page needs.
+    data = {
+        "kedi": KEDI_VERSION,
+        "lesson": {"id": lesson["id"], "number": lesson["number"]},
+        "sample": {key: sample[key] for key in ("id", "title", "intro", "lines", "prediction", "facts")}
+        | {"variants": [{"label": variant["label"]} for variant in sample["variants"]]},
+    }
+    body = f"""<body class="home-page">
+<header class="home-bar"><a class="brand" href="index.html"><img src="assets/kedi-logo.svg" alt="Kedi"><span>course</span></a>
+<nav class="out" aria-label="Kedi">{links}</nav><button class="theme" id="theme" type="button">Dark</button></header>
+<main class="hp">
+<div class="hero"><div><h1>{_md_inline(spec["title"])}</h1><p class="lede">{_md_inline(spec["lede"])}</p></div>
+<div><a class="btn go" id="start" href="{lessons[0]["id"]}/index.html">Start lesson {lessons[0]["number"]}</a><p class="where">{len(lessons)} lessons, {total} labs. Nothing to install.</p></div></div>
+<section class="first"><div class="try" id="try">{_NO_SCRIPT}</div></section>
+<section>{head(spec["questions"])}<ul class="qs">{questions}</ul></section>
+<section>{head(spec["needs"])}<ul class="needs">{needs}</ul></section>
+<section>{head(spec["lessons"])}<ol class="lessons">{items}</ol></section>
+<section><h2>{_md_inline(spec["real"]["title"])}</h2><div class="real">{real}</div></section>
+</main>"""
+    return _page(spec["title"], body, depth=0, data=data)
+
+
+_NO_SCRIPT = "<noscript><p style=\"padding:24px\">This course is interactive and needs JavaScript.</p></noscript>"
+
+
 def build_site(out: Path) -> None:
     lessons_root = ROOT / "lessons"
+    SHOWN_FIXED.clear()
     lessons = [build_lesson(directory) for directory in sorted(p for p in lessons_root.iterdir() if (p / "lesson.yaml").exists())]
     lessons.sort(key=lambda lesson: lesson["number"])
+    for rule, defect in FIXED_RULES.items():
+        if not SHOWN_FIXED[rule]:
+            raise LabError(f"Kedi no longer does this, so remove the rule {rule!r} from harness.py: {defect}")
     if out.exists():
         shutil.rmtree(out)
-    (out / "assets").mkdir(parents=True)
-    for asset in ("course.js", "course.css"):
-        shutil.copy(ROOT / "web" / asset, out / "assets" / asset)
-    items = "\n".join(
-        f'<li><span class="num">{lesson["number"]}</span><div>'
-        f'<a href="{lesson["id"]}/index.html">{html.escape(lesson["title"])}</a><p>{lesson["summary"]}</p>'
-        f'<p class="labs-count">{sum(not lab["optional"] for lab in lesson["labs"])} labs</p></div></li>'
-        for lesson in lessons
-    )
-    home = (ROOT / "web" / "home.md").read_text()
-    (out / "index.html").write_text(
-        _page("Learn Kedi by changing one thing", f'<section class="home">{_md(home)}<ol class="lessons">{items}</ol></section>', depth=0)
-    )
+    shutil.copytree(ROOT / "web", out / "assets", ignore=shutil.ignore_patterns("home.yaml", ".*"))
+    (out / "index.html").write_text(_home(lessons))
     for index, lesson in enumerate(lessons):
         directory = out / lesson["id"]
         directory.mkdir()
-        neighbours = {
-            "previous": {"id": lessons[index - 1]["id"], "title": lessons[index - 1]["title"]} if index else None,
-            "next": {"id": lessons[index + 1]["id"], "title": lessons[index + 1]["title"]} if index + 1 < len(lessons) else None,
-        }
-        body = f'<article class="lesson" id="lesson" data-lesson="{lesson["id"]}"></article>'
+        following = lessons[index + 1] if index + 1 < len(lessons) else None
         (directory / "index.html").write_text(
-            _page(f'{lesson["number"]}. {lesson["title"]}', body, depth=1, data={**lesson, **neighbours, "kedi": KEDI_VERSION})
+            _page(
+                f'{lesson["number"]}. {lesson["title"]}',
+                f'<body>\n<div id="app">{_NO_SCRIPT}</div>',
+                depth=1,
+                data={**lesson, "next": {"id": following["id"]} if following else None, "kedi": KEDI_VERSION, "version": SCHEMA_VERSION},
+            )
         )
 
 

@@ -1,504 +1,1092 @@
-/* Kedi course: predict, reveal, change one thing. No dependencies; the data is in the page. */
+/* The Kedi course. One file, three parts: helpers that read the course data and compare two
+   runs; the question a change asks when its lab wrote none; and the page itself. */
 (function () {
   "use strict";
 
-  const dataNode = document.getElementById("course-data");
-  const root = document.getElementById("lesson");
-  if (!dataNode || !root) return;
-  const lesson = JSON.parse(dataNode.textContent);
+  const KC = (window.KC = {});
+  const payload = document.getElementById("course-data");
+  KC.data = JSON.parse(payload.textContent);   // a lesson, or the home page's sample lab
 
-  // ------------------------------------------------------------------ helpers
+  // ---- what the reader's browser keeps: the theme, and each lesson's answers
+  KC.load = function (key) {
+    try { return JSON.parse(localStorage.getItem("kedi-course:" + key)); } catch (error) { return null; }
+  };
+  KC.save = function (key, value) {
+    try { localStorage.setItem("kedi-course:" + key, JSON.stringify(value)); } catch (error) { /* private mode: nothing is kept */ }
+  };
 
-  function el(tag, attrs, ...children) {
+  // ---- theme: ?theme=dark|light wins, then the reader's last choice, then the system setting
+  const root = document.documentElement;
+  const asked = new URLSearchParams(location.search).get("theme");
+  root.dataset.theme = asked || KC.load("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  KC.toggleTheme = function () {
+    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    KC.save("theme", root.dataset.theme);
+    return root.dataset.theme;
+  };
+
+  // ---- DOM
+  KC.h = function (tag, attrs, ...kids) {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs || {})) {
       if (value === null || value === undefined || value === false) continue;
-      if (key === "class") node.className = value;
-      else if (key === "html") node.innerHTML = value;
+      if (key === "html") node.innerHTML = value; // HTML the course build wrote, already escaped
       else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
       else node.setAttribute(key, value === true ? "" : value);
     }
-    for (const child of children.flat()) {
-      if (child === null || child === undefined || child === false) continue;
-      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    for (const kid of kids.flat(Infinity)) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
     }
     return node;
-  }
-
-  const LETTERS = "ABCDEFGH";
-  const store = {
-    key: (lab) => `kedi-course:v1:${lab.id}:${lab.hash}`,
-    load(lab) {
-      try { return JSON.parse(localStorage.getItem(store.key(lab))) || {}; } catch (e) { return {}; }
-    },
-    save(lab, state) {
-      try { localStorage.setItem(store.key(lab), JSON.stringify(state)); } catch (e) { /* private mode */ }
-    },
+  };
+  KC.plain = function (html) {
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    return box.textContent;
   };
 
-  function put(node, ...children) {
-    // replaceChildren without the "null" text a skipped child would leave.
-    node.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
-  }
+  KC.letter = (index) => "ABCDEFGH"[index];
 
-  function plain(htmlText) {
-    // The text of build-time markdown, for screen-reader announcements.
-    const box = document.createElement("div");
-    box.innerHTML = htmlText;
-    return box.textContent;
-  }
+  // ---- text
+  const compact = function (value) {
+    if (Array.isArray(value)) return "[" + value.map(compact).join(", ") + "]";
+    if (value && typeof value === "object") {
+      return "{" + Object.entries(value).map(([k, v]) => JSON.stringify(k) + ": " + compact(v)).join(", ") + "}";
+    }
+    return JSON.stringify(value);
+  };
+  KC.json = function (value, width) {
+    const line = compact(value);
+    return line.length <= (width || 64) ? line : JSON.stringify(value, null, 2);
+  };
+  KC.pretty = function (text) {
+    if (!/^\s*[[{]/.test(text)) return text;
+    try {
+      return KC.json(JSON.parse(text), 48);
+    } catch (error) {
+      return text;
+    }
+  };
+  KC.count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
 
-  const LONG = 1200; // Longer messages fold, showing their start.
-
-  // ------------------------------------------------------------------ the panel: what the model sees
-
-  function panelLines(facts) {
-    // The panel as lines, for the diff against the base. The model id is shown, not compared.
-    const lines = [`requests sent: ${facts.requests.length}`];
-    if (facts.max_in_flight !== undefined && facts.max_in_flight !== null) lines.push(`requests in flight at once: ${facts.max_in_flight}`);
-    for (const warning of facts.warnings || []) lines.push(`editor warning ${warning.code} at line ${warning.line}`);
-    facts.requests.forEach((request, i) => {
-      lines.push(`request ${i + 1} (${request.kind || "?"})`);
-      for (const part of request.system) {
-        lines.push(`  instruction part ${part.part}`);
-        for (const line of part.text.split("\n")) lines.push(`    ${line}`);
-      }
-      for (const message of request.messages) {
-        const text = message.text.split("\n");
-        lines.push(`  ${message.role}${message.name ? " " + message.name : ""}: ${text[0]}`);
-        for (const line of text.slice(1)) lines.push(`    ${line}`);
-      }
-      for (const tool of request.tools) {
-        lines.push(`  tool offered: ${tool.name}: ${tool.description}`);
-        for (const line of JSON.stringify(tool.parameters, null, 2).split("\n")) lines.push(`    ${tool.name} parameters ${line}`);
-      }
-      if (request.schema) for (const line of JSON.stringify(request.schema, null, 2).split("\n")) lines.push(`  schema ${line}`);
-      if (request.answer_schema) for (const line of JSON.stringify(request.answer_schema, null, 2).split("\n")) lines.push(`  answer as sent ${line}`);
-      if (request.answer !== null && request.answer !== undefined) for (const line of JSON.stringify(request.answer, null, 2).split("\n")) lines.push(`  its answer ${line}`);
+  // ---- one request, ready to draw; `old` is the base run's request at the same position
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const answerOf = function (req) {
+    const answer = req.answer;
+    if (answer && typeof answer === "object" && !Array.isArray(answer)) {
+      const calls = answer["tool calls"];
+      if (calls) return { kind: "tool", name: calls.map((c) => c.name).join(" and "), text: calls.map((c) => c.name + " " + KC.json(c.args, 48)).join("\n"), said: answer.text || null, plain: true };
+      const call = answer["tool call"];
+      if (call) return { kind: "tool", name: call.name || call.tool, text: KC.json(call.args || call, 48), said: answer.text || null };
+      if (typeof answer.text === "string" && Object.keys(answer).length === 1) return { kind: "text", text: answer.text };
+      if (answer.fail !== undefined) return { kind: "fail", status: answer.fail, text: KC.json(answer.body, 48), after: answer.after || null };
+      return { kind: "value", text: KC.json(answer, 48) };
+    }
+    if (answer === null || answer === undefined) return { kind: "none", text: "" };
+    return { kind: "value", text: typeof answer === "string" ? answer : KC.json(answer, 48) };
+  };
+  KC.request = function (req, old) {
+    const changed = (key) => !!old && !same(old[key], req[key]);
+    const names = (list) => list.map((tool) => tool.name);
+    const before = old ? names(old.tools) : [];
+    return {
+      model: req.model,
+      kind: req.kind,
+      system: {
+        items: req.system,
+        chars: req.system.reduce((sum, part) => sum + part.text.length, 0),
+        changed: changed("system"),
+      },
+      messages: {
+        items: req.messages.map((m) => ({
+          role: m.role === "tool" ? "tool result" : m.role,
+          name: m.name || null,
+          text: KC.pretty(m.text),
+          by: m.by || null,
+        })),
+        changed: changed("messages"),
+      },
+      schema: {
+        text: req.schema ? KC.json(req.schema) : null,
+        sent: req.answer_schema ? KC.json(req.answer_schema) : null,
+        changed: changed("schema") || changed("answer_schema"),
+      },
+      tools: {
+        items: req.tools,
+        changed: changed("tools"),
+        added: old ? names(req.tools).filter((name) => !before.includes(name)) : [],
+        dropped: old ? before.filter((name) => !names(req.tools).includes(name)) : [],
+      },
+      answer: Object.assign(answerOf(req), { changed: changed("answer") }),
+      user: (req.messages.filter((m) => m.role === "user").pop() || { text: "" }).text,
+    };
+  };
+  const KEYS = ["system", "messages", "schema", "tools", "answer"];
+  KC.compare = function (base, run) {
+    const requests = run.requests.map(function (req, i) {
+      const old = base.requests[i];
+      if (!old) return { status: "new", changed: [] };
+      const view = KC.request(req, old);
+      const changed = KEYS.filter((key) => view[key].changed);
+      return { status: changed.length ? "changed" : "same", changed };
     });
-    if (facts.stdout) for (const line of facts.stdout.trimEnd().split("\n")) lines.push(`printed: ${line}`);
-    const outcome = facts.outcome;
-    if (outcome.kind === "value") lines.push(`value: ${outcome.value}`);
-    else {
-      lines.push(`error: ${outcome.type}${outcome.line ? ` at line ${outcome.line}` : ""}`);
-      for (const line of outcome.message.split("\n")) lines.push(`  ${line}`);
+    return {
+      requests,
+      gone: Math.max(0, base.requests.length - run.requests.length),
+      outcome: !same(base.outcome, run.outcome),
+    };
+  };
+  KC.outcome = function (facts) {
+    const o = facts.outcome;
+    if (o.kind === "value") return { ok: true, value: o.value };
+    return { ok: false, type: o.type, line: o.line, message: o.message };
+  };
+  // "1 request, fails" / "2 requests, returns 3": a run in a few words
+  KC.brief = function (facts) {
+    const o = KC.outcome(facts);
+    const sent = facts.requests.length ? KC.count(facts.requests.length, "request") : "nothing sent";
+    return sent + ", " + (o.ok ? "returns " + o.value : "fails with " + o.type);
+  };
+
+  // A change against the base, in words: both runs in brief, and which parts of which requests moved.
+  // When the count and the result stay the same, the parts are the whole story.
+  KC.swap = function (lab, variant) {
+    const cmp = KC.compare(lab.facts, variant.facts);
+    const names = { system: "instructions", messages: "messages", schema: "answer schema", tools: "tools", answer: "the model's answer" };
+    const changed = [];
+    cmp.requests.forEach(function (c, i) {
+      if (c.status === "new") changed.push("request " + (i + 1) + " is new");
+      else if (c.status === "changed") changed.push("request " + (i + 1) + ": " + c.changed.map((key) => names[key]).join(", "));
+    });
+    if (cmp.gone) changed.push(KC.count(cmp.gone, "request") + " no longer sent");
+    const before = KC.brief(lab.facts);
+    const now = KC.brief(variant.facts);
+    return { before, now, same: before === now, changed };
+  };
+
+  // ---- the program as rows; a variant's rows carry its diff
+  KC.rows = function (lab, variant) {
+    if (!variant || variant.model_only) {
+      return lab.lines.map((html, i) => ({
+        n: i + 1,
+        html,
+        mark: "same",
+      }));
     }
-    return lines;
+    const rows = [];
+    const gone = (i) => variant.diff.removed.filter((r) => r.before === i).forEach((r) => rows.push({ n: null, text: r.line, mark: "removed", spots: [] }));
+    variant.lines.forEach(function (html, i) {
+      gone(i);
+      rows.push({ n: i + 1, html, mark: variant.diff.marks[i] });
+    });
+    variant.diff.removed.filter((r) => r.before >= variant.lines.length).forEach((r) => rows.push({ n: null, text: r.line, mark: "removed", spots: [] }));
+    return rows;
+  };
+
+  // ---- redraw a region and keep the reader's place: focus by data-key, scroll by data-scroll
+  KC.mount = function (target, draw) {
+    return function () {
+      const active = document.activeElement;
+      const key = active && target.contains(active) ? active.dataset.key || "" : null;
+      const scrolls = [...target.querySelectorAll("[data-scroll]")].map((node) => [node.dataset.scroll, node.scrollTop]);
+      target.replaceChildren(draw());
+      for (const [name, top] of scrolls) {
+        const node = target.querySelector('[data-scroll="' + name + '"]');
+        if (node) node.scrollTop = top;
+      }
+      if (key === null) return;
+      const next = (key && target.querySelector('[data-key="' + key + '"]:not([disabled])')) || target.querySelector("[data-land]");
+      if (next) next.focus({ preventScroll: true });
+    };
+  };
+
+})();
+
+/* The question a change asks. A lab's author writes it (`ask:` in the lab's YAML) and the build
+   computes its answer; a change without one gets a question derived here from the computed
+   runs, of varied kinds: every choice is a real run of the same lab, every answer a fact. */
+(function () {
+  "use strict";
+  const KC = window.KC;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // A fixed order for choices that is not the order they were found in.
+  const weight = (text) => [...text].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 9973, 7);
+
+  // How a run ends, as a key and as a sentence.
+  function ending(facts) {
+    const o = facts.outcome;
+    if (o.kind === "value") return { key: "returns:" + o.value, html: "It returns <code>" + esc(o.value) + "</code>." };
+    if (!facts.requests.length) return { key: "stops:" + o.type, html: "Kedi stops it before anything is sent (<code>" + esc(o.type) + "</code>)." };
+    return { key: "fails:" + o.type, html: "It fails after the model answers (<code>" + esc(o.type) + "</code>)." };
+  }
+  // The parts of what the model receives that a change altered, over the requests both runs have.
+  const PARTS = ["system", "messages", "schema", "tools"];
+  const PART_NAMES = { system: "The instructions", messages: "The messages", schema: "The answer schema", tools: "The tools offered" };
+  function changedParts(base, run) {
+    const hit = new Set();
+    run.requests.forEach(function (req, i) {
+      const view = KC.request(req, base.requests[i]);
+      PARTS.forEach((part) => { if (view[part].changed) hit.add(part); });
+    });
+    return PARTS.filter((part) => hit.has(part));
   }
 
-  function diffLines(a, b) {
-    // Longest common subsequence: lines only in b are added, lines only in a are removed.
-    const n = a.length, m = b.length;
-    const table = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
-      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-    const out = [];
-    let i = 0, j = 0;
-    while (i < n && j < m) {
-      if (a[i] === b[j]) { i++; j++; }
-      else if (table[i + 1][j] >= table[i][j + 1]) out.push({ kind: "del", text: a[i++] });
-      else out.push({ kind: "add", text: b[j++] });
+  // Every kind a change could be asked, each with its answer. A kind is left out when asking it
+  // would be unfair (too few real choices, or more than one right answer).
+  function candidates(lab, variant) {
+    const base = lab.facts;
+    const run = variant.facts;
+    const n = run.requests.length;
+    const out = {};
+
+    out.count = { kind: "count", type: "number", max: 9, answer: n,
+      prompt: "How many requests does the program send now?",
+      said: (v) => (v === 1 ? "It sends 1 request." : "It sends " + v + " requests.") };
+
+    const ends = [];
+    [base].concat(lab.variants.map((v) => v.facts)).forEach(function (facts) {
+      const e = ending(facts);
+      if (!ends.some((x) => x.key === e.key)) ends.push(e);
+    });
+    ends.sort((a, b) => weight(lab.id + a.key) - weight(lab.id + b.key));
+    if (ends.length >= 3) {
+      out.outcome = { kind: "outcome", type: "choice", options: ends.map((e) => e.html),
+        answer: ends.findIndex((e) => e.key === ending(run).key), prompt: "How does the program end now?" };
     }
-    while (i < n) out.push({ kind: "del", text: a[i++] });
-    while (j < m) out.push({ kind: "add", text: b[j++] });
+
+    if (n === base.requests.length && n > 0) {
+      const parts = changedParts(base, run);
+      if (parts.length <= 1) {
+        out.part = { kind: "part", type: "choice", parts: PARTS,
+          options: PARTS.map((part) => PART_NAMES[part]).concat(["None of them"]),
+          answer: parts.length ? PARTS.indexOf(parts[0]) : PARTS.length,
+          prompt: "Which part of what the model receives changes?" };
+      }
+    }
+
+    // One tool the first request offers now, among tools this change took away. The right one is
+    // new with this change, or one that a sibling change takes away, so it is never a giveaway.
+    if (base.requests.length && n > 0) {
+      const names = (facts) => facts.requests[0].tools.map((tool) => tool.name);
+      const now = names(run);
+      const dropped = names(base).filter((name) => !now.includes(name));
+      const siblings = lab.variants.filter((v) => v !== variant && v.facts.requests.length).map((v) => names(v.facts));
+      const right = now.find((name) => !names(base).includes(name)) || now.find((name) => siblings.some((list) => !list.includes(name)));
+      if (right && dropped.length >= 2) {
+        const options = [right].concat(dropped.slice(0, 3)).sort((a, b) => weight(variant.id + a) - weight(variant.id + b));
+        out.tool = { kind: "tool", type: "choice", options: options.map((name) => "<code>" + esc(name) + "</code>"),
+          answer: options.indexOf(right), prompt: "Which of these tools does the first request offer now?" };
+      }
+    }
+
+    if (base.warnings.length || run.warnings.length) {
+      out.warnings = { kind: "warnings", type: "number", max: 5, answer: run.warnings.length,
+        prompt: "The editor shows " + KC.count(base.warnings.length, "warning") + " on the base program. How many does it show on this one?",
+        said: (v) => "The editor shows " + KC.count(v, "warning") + "." };
+    }
+
+    // Asked only where stopping at a line is in play, with "it runs to the end" always on offer.
+    const stops = (facts) => facts.outcome.kind === "error" && facts.outcome.line;
+    if (!variant.model_only && (stops(base) || stops(run)) && !(run.outcome.kind === "error" && !run.outcome.line)) {
+      out.line = { kind: "line", type: "line", answer: stops(run) ? run.outcome.line : 0,
+        prompt: "Where does this program stop? Click a line, or say it runs to the end." };
+    }
+
+    const sameDoing = n === base.requests.length && ending(base).key === ending(run).key && base.stdout === run.stdout;
+    out.effect = { kind: "effect", type: "choice",
+      options: ["Nothing changes.",
+        "Only what the model receives changes. The program prints and returns the same.",
+        "What the program does changes: its result, what it prints, or how many requests it sends."],
+      answer: variant.guess === "same" ? 0 : sameDoing ? 1 : 2, prompt: "What does this change do?" };
     return out;
   }
 
-  function renderRequest(request, index) {
-    const box = el("section", { class: "request", "aria-label": `Request ${index + 1}` },
-      el("div", { class: "request-head" },
-        el("h3", {}, `Request ${index + 1}`),
-        el("span", { class: "tag", title: "The model id the program named" }, request.model),
-        request.kind ? el("span", { class: "tag", title: "Kedi's prompt kind and call kind" }, request.kind) : null));
-    box.append(el("h4", {}, request.system.length ? "Instruction parts Kedi wrote" : "Instruction parts: none"));
-    for (const part of request.system) {
-      box.append(el("details", {},
-        el("summary", {}, part.part, el("span", { class: "size" }, `${part.text.length} characters`)),
-        el("pre", {}, part.text)));
-    }
-    box.append(el("h4", {}, "Messages, as the model receives them"));
-    for (const message of request.messages) {
-      const text = message.text.length > LONG
-        ? el("details", { class: "long" }, el("summary", {}, `${message.text.slice(0, 280)}…`, el("span", { class: "size" }, ` ${message.text.length} characters`)), el("div", { class: "msg-text" }, message.text))
-        : el("div", { class: "msg-text" }, message.text);
-      box.append(el("div", { class: "msg" },
-        el("span", { class: "role" }, message.name ? `${message.role}\n${message.name}` : message.role),
-        el("div", {}, text, message.wrapped ? el("p", { class: "note" }, "The framework wraps this in its own retry notice; the words above are Kedi's.") : null)));
-    }
-    if (request.tools.length) {
-      box.append(el("h4", {}, "Tools the model may call"),
-        ...request.tools.map((tool) => el("details", {},
-          el("summary", {}, tool.name),
-          tool.description ? el("p", { class: "msg-text" }, tool.description) : null,
-          el("pre", {}, JSON.stringify(tool.parameters, null, 2)))));
-    }
-    if (request.schema) {
-      box.append(el("details", {},
-        el("summary", {}, "Answer schema", el("span", { class: "size" }, "the shape the answer must fit")),
-        el("pre", {}, JSON.stringify(request.schema, null, 2))));
-    } else {
-      box.append(el("h4", {}, "Answer schema: none, the answer is plain text"));
-    }
-    if (request.answer !== null && request.answer !== undefined) {
-      box.append(el("h4", {}, "Its answer, as this lab scripts it"),
-        el("pre", { class: "answer" }, typeof request.answer === "string" ? request.answer : JSON.stringify(request.answer, null, 2)));
-    }
-    if (request.answer_schema) {
-      const added = Object.keys(request.answer_schema.properties || {}).filter((key) => !((request.schema || {}).properties || {})[key] && key !== "response");
-      box.append(el("details", {},
-        el("summary", {}, "The answer's schema as sent", el("span", { class: "size" }, added.length ? `Kedi adds ${added.join(", ")}` : "Kedi changes a field")),
-        el("pre", {}, JSON.stringify(request.answer_schema, null, 2))));
-    }
-    return box;
+  // What a change is most about comes first; a lab then takes, change by change, the kind it has
+  // used least, so a lab's questions differ and no kind marks out the change that does nothing.
+  function preference(lab, variant, can) {
+    const base = lab.facts;
+    const run = variant.facts;
+    const order = [];
+    if (run.requests.length !== base.requests.length) order.push("count");
+    if (can.line && can.line.answer && !run.requests.length) order.push("line");
+    if (can.outcome && ending(base).key !== ending(run).key) order.push("outcome");
+    if (can.warnings && can.warnings.answer !== base.warnings.length) order.push("warnings");
+    if (can.tool) order.push("tool");
+    if (can.part) order.push("part");
+    ["effect", "count", "outcome", "line", "warnings"].forEach((kind) => { if (can[kind] && !order.includes(kind)) order.push(kind); });
+    return order;
   }
-
-  function renderFacts(facts, base) {
-    const frag = el("div", { class: "opened" });
-    const count = facts.requests.length;
-    frag.append(el("p", { class: "count" },
-      el("span", { class: "big" }, String(count)),
-      el("span", { class: "label" }, count === 1 ? "request reached the model" : "requests reached the model")));
-    if (!count) frag.append(el("p", { class: "nothing" }, facts.outcome.kind === "error"
-      ? "Nothing was sent. Kedi stopped the program first."
-      : "Nothing was sent: no statement needed the model."));
-    if (facts.max_in_flight !== undefined && facts.max_in_flight !== null) {
-      frag.append(el("p", { class: "inflight" }, facts.max_in_flight === 1
-        ? "One request at a time: each went out after the one before had its answer."
-        : `At most ${facts.max_in_flight} requests were in flight at once. Requests sent together are shown in a fixed order.`));
-    }
-    facts.requests.forEach((request, i) => frag.append(renderRequest(request, i)));
-    if (facts.stdout) frag.append(el("div", { class: "outcome" }, el("p", { class: "kind" }, "Printed"), el("pre", {}, facts.stdout.trimEnd())));
-    const outcome = facts.outcome;
-    if (outcome.kind === "value") {
-      frag.append(el("div", { class: "outcome" }, el("p", { class: "kind" }, "The program's value"), el("pre", {}, outcome.value === null ? "None" : outcome.value)));
-    } else {
-      frag.append(el("div", { class: "outcome error" },
-        el("p", { class: "kind" }, `${outcome.type}${outcome.line ? `, line ${outcome.line}` : ""}`),
-        outcome.code ? el("p", { class: "tag" }, outcome.code) : null,
-        el("pre", {}, outcome.message)));
-    }
-    if (base) {
-      const changes = diffLines(panelLines(base), panelLines(facts));
-      const box = el("div", { class: "diff" }, el("h4", {}, "What changed from the base program"));
-      if (!changes.length) box.append(el("p", { class: "none" }, "Nothing. Kedi sent the same request and got the same result."));
-      else box.append(el("ol", {}, changes.slice(0, 80).map((c) => el("li", { class: c.kind }, c.text.trim()))));
-      if (changes.length > 80) box.append(el("p", { class: "none" }, `and ${changes.length - 80} more changed lines`));
-      frag.append(box);
-    }
-    frag.append(el("p", { class: "provenance" },
-      `Computed offline by Kedi ${lesson.kedi} with a scripted model. This is Kedi's part of the request; how a provider's library packages it depends on the model.`,
-      facts.synthetic ? " Some answers were synthetic placeholders." : ""));
-    return frag;
+  // A question the lab's author wrote for a change (`ask:` in the lab's YAML); the build computed its answer.
+  function fromAsk(ask) {
+    if (ask.kind === "number") return { kind: "ask", type: "number", max: Math.max(9, ask.answer + 3), answer: ask.answer, prompt: ask.question, said: (v) => "The answer is " + v + "." };
+    if (ask.kind === "choice") return { kind: "ask", type: "choice", options: ask.choices.map((c) => c.text), whys: ask.choices.map((c) => c.why), answer: ask.answer, prompt: ask.question };
+    return { kind: "ask", type: "line", answer: ask.answer, prompt: ask.question, mustStop: true };
   }
-
-  // ------------------------------------------------------------------ the program pane
-
-  function renderProgram(lab, variant, onSpot, pick) {
-    const pre = el("div", { class: "code", role: "group", "aria-label": variant ? `Program with the change: ${plain(variant.label)}` : "Base program" });
-    const lines = variant ? variant.lines : lab.lines;
-    const spots = new Map();
-    if (!variant) for (const v of lab.variants) {
-      const list = spots.get(v.diff.spot) || [];
-      list.push(v);
-      spots.set(v.diff.spot, list);
-    }
-    const removedBefore = new Map();
-    if (variant) for (const r of variant.diff.removed) {
-      const list = removedBefore.get(r.before) || [];
-      list.push(r.line);
-      removedBefore.set(r.before, list);
-    }
-    const addRemoved = (index) => {
-      for (const text of removedBefore.get(index) || []) {
-        pre.append(el("div", { class: "ln removed", "aria-label": `removed line: ${text}` }, el("span", { class: "n" }, ""), el("span", { class: "c" }, text)));
-      }
-    };
-    lines.forEach((htmlLine, i) => {
-      addRemoved(i);
-      const classes = ["ln"];
-      if (variant && variant.diff.marks[i] === "added") classes.push("added");
-      const spot = !variant && spots.get(i);
-      if (spot && onSpot) classes.push("spot");
-      if (pick) classes.push("pickable");
-      const row = el("div", { class: classes.join(" ") }, el("span", { class: "n" }, String(i + 1)), el("span", { class: "c", html: htmlLine || " " }));
-      if (spot && onSpot) {
-        row.setAttribute("role", "button");
-        row.setAttribute("tabindex", "0");
-        row.setAttribute("aria-label", `Line ${i + 1}: change it (${spot.length} way${spot.length === 1 ? "" : "s"})`);
-        const go = () => onSpot(spot, row);
-        row.addEventListener("click", go);
-        row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
-      }
-      if (pick) {
-        row.setAttribute("role", "button");
-        row.setAttribute("tabindex", "0");
-        row.setAttribute("aria-label", `Pick line ${i + 1}`);
-        const choose = () => pick(i + 1, row);
-        row.addEventListener("click", choose);
-        row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } });
-      }
-      pre.append(row);
+  const cache = {};
+  KC.questions = function (lab) {
+    if (cache[lab.id]) return cache[lab.id];
+    const used = {};
+    let previous = null;
+    const list = lab.variants.map(function (variant) {
+      if (variant.ask) { previous = "ask"; return fromAsk(variant.ask); }
+      const can = candidates(lab, variant);
+      const order = preference(lab, variant, can);
+      const least = Math.min.apply(null, order.map((kind) => used[kind] || 0));
+      const fresh = order.filter((k) => (used[k] || 0) === least);
+      const kind = fresh.find((k) => k !== previous) || fresh[0];   // never the same kind twice running, if another fits
+      used[kind] = (used[kind] || 0) + 1;
+      previous = kind;
+      return can[kind];
     });
-    if (variant) addRemoved(lines.length);
-    return pre;
-  }
-
-  // ------------------------------------------------------------------ a lab
-
-  function buildLab(lab, number) {
-    const state = store.load(lab);
-    state.guesses = state.guesses || {};
-    const live = el("div", { class: "sr-only", "aria-live": "polite" });
-    const section = el("section", { class: "lab", id: `lab-${lab.id}`, "aria-labelledby": `title-${lab.id}` });
-    section.append(el("div", { class: "lab-head" },
-      el("h2", { id: `title-${lab.id}` }, el("span", { class: "lab-id" }, `Lab ${lab.id}`), el("span", { html: lab.title })),
-      el("div", { class: "lab-intro", html: lab.intro })));
-
-    const predict = el("div", { class: "predict" });
-    const programBox = el("div", { class: "program" });
-    const wire = el("div", { class: "wire", role: "region", "aria-label": "What the model sees" });
-    const chips = el("div", { class: "chips", role: "group", "aria-label": "Change one thing" });
-    const changes = el("div", { class: "changes" }, el("p", { class: "changes-title" }, "Change one thing"), chips);
-    const guessBox = el("div");
-    const note = el("div", { "aria-live": "polite" });
-    let current = null; // the variant shown, or null for the base
-    let picked = state.picked ?? null;
-
-    const left = el("div", {}, el("p", { class: "pane-title" }, "The program"), programBox, changes, guessBox, note);
-    const right = el("div", {}, el("p", { class: "pane-title" }, "What the model sees"), wire);
-    section.append(predict, el("div", { class: "bench" }, left, right), live);
-    if (lab.takeaway) section.append(el("div", { class: "takeaway", html: lab.takeaway }));
-
-    function showProgram(pick) {
-      // Warnings are part of the reveal: before it, they would answer the prediction.
-      const warnings = state.revealed ? (current ? current.facts : lab.facts).warnings || [] : [];
-      put(programBox, [
-        renderProgram(lab, current && !current.model_only ? current : null, state.revealed && !current ? spotChosen : null, pick),
-        current && current.model_only ? el("p", { class: "same-program" }, "The program is the same; only the model's answers change.") : null,
-        ...warnings.map((warning) => el("p", { class: "warning" },
-          el("strong", {}, `Kedi's editor warns, line ${warning.line}`), ` (${warning.code}): `, warning.message)),
-      ]);
-    }
-
-    function showWire(animate) {
-      wire.classList.toggle("opening", Boolean(animate));
-      if (!state.revealed) {
-        wire.replaceChildren(el("div", { class: "sealed" }, el("div", {}, el("strong", {}, "Predict first"), "The request appears here once you answer, or skip.")));
-        return;
-      }
-      wire.replaceChildren(renderFacts(current ? current.facts : lab.facts, current ? lab.facts : null));
-    }
-
-    function spotChosen(variants) {
-      if (variants.length === 1) return choose(variants[0]);
-      chips.querySelectorAll(".chip").forEach((chip) => chip.classList.toggle("suggest", variants.some((v) => v.id === chip.dataset.id)));
-      const first = chips.querySelector(`.chip[data-id="${variants[0].id}"]`);
-      if (first) first.focus();
-      live.textContent = `This line can change ${variants.length} ways; they are highlighted in Change one thing.`;
-    }
-
-    function renderChips() {
-      chips.replaceChildren(
-        el("button", { class: "chip", type: "button", "aria-pressed": current === null ? "true" : "false", disabled: !state.revealed, onclick: () => choose(null) }, "Base program"),
-        ...lab.variants.map((variant) => el("button", {
-          class: "chip", type: "button", "data-id": variant.id, "aria-pressed": current && current.id === variant.id ? "true" : "false",
-          disabled: !state.revealed, onclick: () => choose(variant),
-        }, el("span", { html: variant.label }),
-        state.guesses[variant.id] ? el("span", { class: "seen", "aria-label": "seen" }, "✓") : null)));
-    }
-
-    const GUESS_TEXT = { same: "The same result", different: "A different result", fails: "It fails before anything is sent" };
-
-    function choose(variant) {
-      guessBox.replaceChildren();
-      if (variant && !state.guesses[variant.id]) {
-        guessBox.append(el("div", { class: "guess" },
-          el("p", {}, el("strong", {}, "Before you look: "), "what will this change do?"),
-          el("div", { class: "actions" },
-            ...Object.entries(GUESS_TEXT).map(([key, text]) => el("button", { class: "btn small", type: "button", onclick: () => { state.guesses[variant.id] = key; store.save(lab, state); apply(variant, key); } }, text)),
-            el("button", { class: "btn quiet small", type: "button", onclick: () => { state.guesses[variant.id] = "skipped"; store.save(lab, state); apply(variant, "skipped"); } }, "Just show me"))));
-        guessBox.querySelector("button").focus();
-        return;
-      }
-      apply(variant, null);
-    }
-
-    function apply(variant, fresh) {
-      current = variant;
-      guessBox.replaceChildren();
-      showProgram(null);
-      showWire(true);
-      renderChips();
-      note.replaceChildren();
-      if (!variant) { live.textContent = "Showing the base program."; return; }
-      const said = state.guesses[variant.id];
-      const actual = variant.guess;
-      const parts = [];
-      if (said && said !== "skipped") {
-        const right = said === actual || (variant.also || []).includes(said);
-        parts.push(el("p", { class: right ? "verdict right" : "verdict wrong" },
-          right ? `You said: ${GUESS_TEXT[said].toLowerCase()}. Right.` : `You said: ${GUESS_TEXT[said].toLowerCase()}. It was: ${GUESS_TEXT[actual].toLowerCase()}.`));
-      } else {
-        parts.push(el("p", { class: "verdict" }, `${GUESS_TEXT[actual]}.`));
-      }
-      parts.push(el("div", { class: "explain", html: `<p>${variant.explain}</p>` }));
-      note.replaceChildren(el("div", { class: "change-note" }, ...parts));
-      live.textContent = `Changed: ${plain(variant.label)}. ${GUESS_TEXT[actual]}.`;
-      if (fresh) renderChips();
-    }
-
-    // ---- the prediction
+    return (cache[lab.id] = list);
+  };
+  // The lab's own prediction, in the same shape.
+  KC.baseQuestion = function (lab) {
     const p = lab.prediction;
-    const revealBtn = el("button", { class: "btn", type: "button", disabled: picked === null }, "Reveal");
-    const skipBtn = el("button", { class: "btn quiet", type: "button" }, "Skip and show me");
-    const verdict = el("div", { "aria-live": "polite" });
-    let pickControl;
+    if (p.kind === "number") return { kind: "predict", type: "number", max: 9, answer: p.answer, prompt: p.question, said: (v) => "The answer is " + v + "." };
+    if (p.kind === "choice") return { kind: "predict", type: "choice", options: p.choices.map((c) => c.text), whys: p.choices.map((c) => c.why), answer: p.answer, prompt: p.question };
+    if (p.kind === "order") return { kind: "predict", type: "order", items: p.items, answer: p.answer, prompt: p.question };
+    return { kind: "predict", type: "line", answer: p.answer, prompt: p.question, mustStop: true };
+  };
+  // The right answer as a sentence, for the feedback.
+  KC.saidRight = function (q, lineCount) {
+    if (q.type === "number") return q.said(q.answer);
+    if (q.type === "choice" || q.type === "order") return null; // the marked options say it
+    return q.answer ? "Kedi stops at line " + q.answer + "." : "It runs to the end.";
+  };
+})();
 
-    function setPicked(value) {
-      picked = value;
-      revealBtn.disabled = picked === null || state.revealed;
-    }
+(function () {
+  "use strict";
+  const { h } = KC;
+  const num = (value) => value.toLocaleString("en");
+  const clip = (text, n) => { const one = String(text).replace(/\s+/g, " ").trim(); return one.length > n ? one.slice(0, n - 1) + "…" : one; };
+  const toneOf = (record) => (record.right === null ? "shown" : record.right ? "right" : "wrong");
 
-    if (p.kind === "choice") {
-      pickControl = el("ul", { class: "choices" }, p.choices.map((choice, i) => el("li", {},
-        el("button", { class: "choice", type: "button", "aria-pressed": picked === i ? "true" : "false", "data-i": i,
-          onclick: (e) => { pickControl.querySelectorAll(".choice").forEach((b) => b.setAttribute("aria-pressed", "false")); e.currentTarget.setAttribute("aria-pressed", "true"); setPicked(i); } },
-          el("span", { class: "key" }, LETTERS[i]), el("span", {}, el("span", { html: choice.text }), el("span", { class: "why", hidden: true, html: choice.why }))))));
-    } else if (p.kind === "number") {
-      const input = el("input", { type: "number", min: "0", max: "99", inputmode: "numeric", value: picked ?? "", "aria-label": "Your answer" });
-      input.addEventListener("input", () => setPicked(input.value === "" ? null : Number(input.value)));
-      const step = (d) => { input.value = String(Math.max(0, Number(input.value || 0) + d)); setPicked(Number(input.value)); };
-      pickControl = el("div", { class: "number-pick" },
-        el("button", { class: "btn small", type: "button", "aria-label": "One less", onclick: () => step(-1) }, "−"), input,
-        el("button", { class: "btn small", type: "button", "aria-label": "One more", onclick: () => step(1) }, "+"));
-    } else if (p.kind === "order") {
-      let order = picked || p.items.map((item) => item.id);
-      const label = (id) => p.items.find((item) => item.id === id).label;
-      const draw = () => {
-        pickControl.replaceChildren(...order.map((id, i) => el("li", {},
-          el("span", {}, `${i + 1}. `, el("span", { html: label(id) })),
-          el("button", { class: "btn small", type: "button", "aria-label": `Move ${plain(label(id))} up`, disabled: i === 0 || state.revealed, onclick: () => { [order[i - 1], order[i]] = [order[i], order[i - 1]]; draw(); setPicked(order.slice()); } }, "↑"),
-          el("button", { class: "btn small", type: "button", "aria-label": `Move ${plain(label(id))} down`, disabled: i === order.length - 1 || state.revealed, onclick: () => { [order[i + 1], order[i]] = [order[i], order[i + 1]]; draw(); setPicked(order.slice()); } }, "↓"))));
-      };
-      pickControl = el("ol", { class: "order-list", "aria-label": "Put these in order" });
-      draw();
-    } else {
-      pickControl = el("p", { class: "hint" }, "Click the line in the program where Kedi stops.");
-    }
+  // ---- what both pages draw: a question, its answer, and a request. Each page brings its own
+  // redraw and its own way of taking a pick; `s` holds the pick and the tool that is open.
+  let draw = null;
+  let setPick = null;
 
-    function grade() {
-      if (picked === null) return null;
-      if (p.kind === "order") return JSON.stringify(picked) === JSON.stringify(p.answer);
-      return picked === p.answer;
+  // A question's control. `variant` is the change on show, for the lines a line question offers.
+  function control(lab, q, s, variant) {
+    if (q.type === "number") {
+      const n = s.pick;
+      return h("div", { class: "stepper", role: "group", "aria-label": "Your answer" },
+        h("button", { type: "button", "data-key": "minus", "aria-label": n === null ? "Zero" : "One fewer", disabled: n === 0, onclick: () => setPick(n === null ? 0 : n - 1) }, "−"),
+        h("output", { class: "display" + (n === null ? " is-empty" : ""), "aria-live": "polite" }, n === null ? "?" : n),
+        h("button", { type: "button", "data-key": "plus", "aria-label": "One more", disabled: n >= q.max, onclick: () => setPick(n === null ? 1 : n + 1) }, "+"));
     }
-
-    function answerText() {
-      if (p.kind === "choice") return `${LETTERS[p.answer]}`;
-      if (p.kind === "order") return p.answer.map((id) => plain(p.items.find((item) => item.id === id).label)).join(", then ");
-      if (p.kind === "line") return `line ${p.answer}`;
-      return String(p.answer);
+    if (q.type === "choice") {
+      return h("div", { class: "opts", role: "radiogroup", "aria-label": KC.plain(q.prompt) }, q.options.map((html, i) =>
+        h("label", { class: "opt" + (s.pick === i ? " is-picked" : "") },
+          h("input", { type: "radio", name: "pick", "data-key": "opt:" + i, checked: s.pick === i, onchange: () => setPick(i) }),
+          h("span", { html }))));
     }
-
-    function reveal(skipped, animate) {
-      state.revealed = true;
-      state.picked = skipped ? null : picked;
-      state.skipped = Boolean(skipped);
-      store.save(lab, state);
-      revealBtn.disabled = true;
-      skipBtn.hidden = true;
-      if (p.kind === "choice") pickControl.querySelectorAll(".choice").forEach((button) => {
-        const i = Number(button.dataset.i);
-        button.disabled = true;
-        if (i === p.answer) button.classList.add("is-answer");
-        else if (i === state.picked) button.classList.add("is-wrong");
-        const why = button.querySelector(".why");
-        if (why && why.innerHTML) why.hidden = false;
-      });
-      if (p.kind === "number") pickControl.querySelectorAll("input, button").forEach((n) => (n.disabled = true));
-      const right = state.skipped ? null : grade();
-      put(verdict,
-        el("p", { class: right === null ? "verdict" : right ? "verdict right" : "verdict wrong" },
-          right === null ? `You skipped. The answer: ${answerText()}.` : right ? `Right: ${answerText()}.` : `Not quite. The answer: ${answerText()}.`),
-        p.explain ? el("div", { class: "explain", html: `<p>${p.explain}</p>` }) : null,
-        el("p", { class: "hint" }, "Now change one thing: click an underlined line or a chip, and guess before you look."));
-      showProgram(null);
-      showWire(animate);
-      renderChips();
+    if (q.type === "order") {
+      const order = s.pick || q.items.map((item) => item.id);
+      const move = (i, by) => { const next = order.slice(); [next[i], next[i + by]] = [next[i + by], next[i]]; setPick(next); };
+      return h("ol", { class: "order", "aria-label": "Your order" }, order.map((id, i) =>
+        h("li", {}, h("span", { html: q.items.find((item) => item.id === id).label }),
+          h("button", { type: "button", "data-key": "up:" + id, "aria-label": "Move up", disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
+          h("button", { type: "button", "data-key": "down:" + id, "aria-label": "Move down", disabled: i === order.length - 1, onclick: () => move(i, 1) }, "↓"))));
     }
-
-    revealBtn.addEventListener("click", () => reveal(false, true));
-    skipBtn.addEventListener("click", () => reveal(true, true));
-    predict.append(el("p", { class: "predict-q" }, el("span", { html: p.question })), pickControl, el("div", { class: "actions" }, revealBtn, skipBtn), verdict);
-
-    if (p.kind === "line" && !state.revealed) {
-      showProgram((line, row) => {
-        programBox.querySelectorAll(".ln").forEach((r) => r.classList.remove("picked"));
-        row.classList.add("picked");
-        setPicked(line);
-      });
-    } else {
-      showProgram(null);
+    const count = lab.lines.length && KC.rows(lab, variant).filter((row) => row.n).length;
+    const item = (value, text, cls) => h("label", { class: (cls || "") + (s.pick === value ? " is-picked" : "") },
+      h("input", { type: "radio", name: "pick", "data-key": "line:" + value, checked: s.pick === value, onchange: () => setPick(value) }), text);
+    return h("div", { class: "lines", role: "radiogroup", "aria-label": "Line" },
+      Array.from({ length: count }, (_, i) => item(i + 1, i + 1)),
+      q.mustStop ? null : item(0, "It runs to the end", "end"));
+  }
+  function doneOptions(q, record) {
+    if (q.type === "order") {
+      return h("ol", { class: "order done" }, q.answer.map((id) => h("li", {}, h("span", { html: q.items.find((item) => item.id === id).label }))));
     }
-    showWire(false);
-    renderChips();
-    if (state.revealed) {
-      picked = state.picked ?? null;
-      reveal(state.skipped, false);
-    }
-    return section;
+    if (q.type !== "choice") return null;
+    return h("div", { class: "opts done" }, q.options.map((html, i) =>
+      h("div", { class: "opt" + (i === q.answer ? " is-right" : record.pick === i ? " is-wrong" : "") },
+        h("span", {}, h("span", { html }), q.whys && q.whys[i] ? h("span", { class: "why", html: q.whys[i] }) : null),
+        i === q.answer ? h("span", { class: "mark" }, "the answer") : record.pick === i ? h("span", { class: "mark" }, "your pick") : null)));
+  }
+  function feedback(q, record) {
+    const tone = toneOf(record);
+    const said = KC.saidRight(q);
+    const yours = record.right === false && (q.type === "line" || q.type === "number") ? (q.type === "line" ? (record.pick ? "line " + record.pick : "it runs to the end") : record.pick) : null;
+    return h("div", { class: "fb fade " + tone },
+      h("p", { class: "lead display" }, { right: "Right.", wrong: "Not quite.", shown: "Here it is." }[tone]),
+      said ? h("p", {}, said) : null,
+      yours !== null ? h("p", { class: "yours" }, "You said " + yours + ".") : null);
   }
 
-  // ------------------------------------------------------------------ the reverse lab
+  // How a run went, in one line.
+  function headline(facts) {
+    const o = KC.outcome(facts);
+    const n = facts.requests.length;
+    return h("p", { class: "now" }, h("span", { class: "n display" }, n), h("span", {}, n === 1 ? "request" : "requests"),
+      h("span", { class: o.ok ? "ok" : "bad" }, o.ok ? "returns " + o.value : "fails with " + o.type));
+  }
 
-  function buildReverse(spec) {
-    const lab = lesson.labs.find((l) => l.id === spec.lab);
-    const key = { id: `${lesson.id}-reverse`, hash: lab.hash };
-    const state = store.load(key);
-    const verdict = el("div", { "aria-live": "polite" });
-    const list = el("ul", { class: "choices" });
-    const section = el("section", { class: "lab", "aria-labelledby": "reverse-title" },
-      el("div", { class: "lab-head" }, el("h2", { id: "reverse-title" }, el("span", { class: "lab-id" }, "Work backwards"), "Which change did this?"),
-        el("p", { html: spec.question })));
-    const wire = el("div", { class: "wire", role: "region", "aria-label": "The requests to explain" }, renderFacts(spec.facts, null));
-    const predict = el("div", { class: "predict" }, list, verdict);
-    section.append(el("div", { class: "bench" }, predict, wire));
-    const show = (pick) => {
-      list.querySelectorAll(".choice").forEach((b) => {
-        const i = Number(b.dataset.i);
-        b.disabled = true;
-        if (i === spec.answer) b.classList.add("is-answer");
-        else if (i === pick) b.classList.add("is-wrong");
+  const opened = new Set();   // long values the reader asked to see whole
+  const folds = new Map();    // folds the reader opened or closed; a redraw must not undo them
+  const LIMIT = 8;
+  const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Property names a shade stronger than their values: enough to scan a schema, and no new colour.
+  const block = (text, json) => (json
+    ? h("pre", { class: "json", html: escapeHtml(text || " ").replace(/("(?:[^"\\]|\\.)*")(\s*:)/g, '<span class="k">$1</span>$2') })
+    : h("pre", {}, text || " "));
+  const toggle = (key, label) => h("button", { class: "more", type: "button", "data-key": "more:" + key, onclick: () => { opened.has(key) ? opened.delete(key) : opened.add(key); draw(); } }, label);
+  // A value, cut to its first lines when it is long.
+  function long(text, key, json) {
+    const lines = text.split("\n");
+    const isLong = lines.length > LIMIT + 2 || text.length > 1400;
+    if (!isLong) return block(text, json);
+    if (opened.has(key)) return [block(text, json), toggle(key, "Show less")];
+    const head = lines.length > LIMIT + 2 ? lines.slice(0, LIMIT).join("\n") : text.slice(0, 700) + "…";
+    return [block(head, json), toggle(key, lines.length > LIMIT + 2 ? "Show all " + lines.length + " lines" : "Show all of it")];
+  }
+  function lineDiff(a, b) {
+    const t = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i -= 1) for (let j = b.length - 1; j >= 0; j -= 1) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    const rows = [];
+    let i = 0, j = 0;
+    while (i < a.length || j < b.length) {
+      if (i < a.length && j < b.length && a[i] === b[j]) { rows.push({ mark: "same", text: a[i] }); i += 1; j += 1; }
+      else if (j >= b.length || (i < a.length && t[i + 1][j] >= t[i][j + 1])) { rows.push({ mark: "removed", text: a[i] }); i += 1; }
+      else { rows.push({ mark: "added", text: b[j] }); j += 1; }
+    }
+    return rows;
+  }
+  // A value a change altered: the base program's lines out, this change's lines in.
+  function change(before, after, key, json) {
+    // A side that is absent (no schema before, or none now) contributes no lines.
+    let rows = lineDiff(before === null ? [] : before.split("\n"), after === null ? [] : after.split("\n"));
+    const isLong = rows.length > LIMIT + 4;
+    if (isLong && !opened.has(key)) {   // only the lines around what moved, and not too many of those
+      const all = rows;
+      rows = [];
+      all.forEach(function (row, i) {
+        if (all.some((other, k) => other.mark !== "same" && Math.abs(i - k) <= 1)) rows.push(row);
+        else if (!rows.length || rows[rows.length - 1].mark !== "gap") rows.push({ mark: "gap", text: "⋯" });
       });
-      put(verdict, el("p", { class: pick === spec.answer ? "verdict right" : "verdict wrong" },
-        pick === spec.answer ? "Right." : `Not quite: it was "${plain(spec.choices[spec.answer])}".`),
-        spec.explain ? el("div", { class: "explain", html: `<p>${spec.explain}</p>` }) : null);
+      if (rows.length > LIMIT + 4) rows = rows.slice(0, LIMIT).concat([{ mark: "gap", text: "⋯" }]);
+    }
+    return [h("div", { class: "diff" }, rows.map(function (row) {
+      const text = block(row.text, json && row.mark !== "gap");
+      if (row.mark === "added" || row.mark === "removed") text.prepend(h("span", { class: "sr" }, row.mark === "added" ? "now: " : "was: "));
+      return h("div", { class: "diff-row " + row.mark }, h("span", { class: "sg", "aria-hidden": "true" }, row.mark === "added" ? "+" : row.mark === "removed" ? "−" : ""), text);
+    })), isLong ? toggle(key, opened.has(key) ? "Show only what changed" : "Show the whole value") : null];
+  }
+
+  // The four parts the model receives, always all four and always in this order.
+  function seen(lab, runId, i, req, old, s, partPick) {
+    const r = KC.request(req, old);
+    const key = (name) => lab.id + ":" + runId + ":" + i + ":" + name;
+    const part = function (name, label, body, empty) {
+      const index = partPick ? partPick.parts.indexOf(name) : -1;
+      return h("section", { class: "part" + (r[name].changed ? " changed" : "") + (empty ? " is-empty" : "") },
+        h("div", { class: "part-head" },
+          index >= 0 ? h("button", { class: "pick-part", type: "button", "data-key": "part:" + name, "aria-pressed": String(s.pick === index), onclick: () => setPick(index) }, label) : h("span", {}, label),
+          r[name].changed ? h("span", { class: "tag" }, "changed") : null),
+        h("div", { class: "part-body" }, body));
     };
-    spec.choices.forEach((choice, i) => list.append(el("li", {}, el("button", {
-      class: "choice", type: "button", "data-i": i,
-      onclick: () => { state.picked = i; store.save(key, state); show(i); },
-    }, el("span", { class: "key" }, LETTERS[i]), el("span", { html: choice })))));
-    if (state.picked !== undefined) show(state.picked);
-    return section;
+
+    const foldAt = function (name, openByDefault) {
+      const k = key("fold:" + name);
+      return { class: "fold", open: folds.has(k) ? folds.get(k) : openByDefault, ontoggle: (event) => folds.set(k, event.target.open) };
+    };
+    const was = old ? old.system : [];
+    const instructions = r.system.items.map(function (p) {
+      const prior = was.find((x) => x.part === p.part);
+      const status = !old ? "" : !prior ? "new" : prior.text !== p.text ? "changed" : "";
+      return h("details", foldAt("sys:" + p.part, status === "changed" || (p.text.length <= 1000 && window.innerWidth > 900)),
+        h("summary", {}, h("span", { class: "mono" }, p.part), ", " + (/^(profile\.|capability:)/.test(p.part) ? "yours" : "Kedi's") + ", " + p.text.length.toLocaleString("en") + " characters", status ? h("span", { class: "tag" }, status) : null),
+        h("div", { class: "scroll" }, status === "changed" ? change(prior.text, p.text, key("sys:" + p.part), false) : h("pre", {}, p.text)));
+    }).concat(was.filter((x) => !r.system.items.some((p) => p.part === x.part)).map((x) =>
+      h("details", { class: "fold gone" }, h("summary", { onclick: (event) => event.preventDefault() }, h("span", { class: "mono" }, x.part), h("span", { class: "sr" }, " no longer sent")))));
+
+    const before = old ? old.messages : null;
+    const messages = r.messages.items.map(function (m, k) {
+      const raw = req.messages[k];
+      const isNew = !!before && (!before[k] || before[k].role !== raw.role || before[k].text !== raw.text);
+      return h("div", { class: "msg" + (isNew ? " new" : "") },
+        h("div", { class: "role " + m.role.replace(" ", "-") }, m.role + (m.name ? " " + m.name : ""),
+          m.by ? h("span", { class: "by" }, "in " + m.by + "'s words") : null, isNew ? h("span", { class: "tag" }, "new") : null),
+        long(m.text, key("msg" + k), m.role === "tool call" || m.role === "tool result"));
+    }).concat((before || []).slice(req.messages.length).map((m) =>
+      h("div", { class: "msg gone" }, h("div", { class: "role" }, m.role === "tool" ? "tool result" : m.role, h("span", { class: "sr" }, " no longer sent")), h("pre", {}, clip(m.text, 160)))));
+
+    const text = r.schema.text;
+    const sent = r.schema.sent;
+    const oldText = old ? (old.schema ? KC.json(old.schema) : null) : undefined;
+    const oldSent = old ? (old.answer_schema ? KC.json(old.answer_schema) : null) : undefined;
+    const textMoved = !!old && oldText !== text;
+    const sentMoved = !!old && oldSent !== sent;
+    const shape = textMoved ? change(oldText, text, key("schema"), true) : text ? long(text, key("schema"), true) : null;
+    const wire = sent || sentMoved
+      ? h("details", Object.assign(foldAt("sent", sentMoved && !textMoved), { style: shape ? "margin-top:6px" : null }),
+          h("summary", {}, "As sent, with Kedi's additions", sentMoved ? h("span", { class: "tag" }, "changed") : null),
+          h("div", { class: "scroll" }, sentMoved ? change(oldSent, sent, key("sent"), true) : long(sent, key("sent"), true)))
+      : null;
+
+    const openTool = r.tools.items.find((t) => t.name === s.tool);
+    const tools = r.tools.items.length || r.tools.dropped.length
+      ? [h("div", { class: "tools" },
+          r.tools.items.map((t) => h("button", { type: "button", class: "tool" + (r.tools.added.includes(t.name) ? " added" : ""), "data-key": "tool:" + t.name, "aria-expanded": String(t.name === s.tool),
+            onclick: () => { s.tool = s.tool === t.name ? null : t.name; draw(); } }, t.name, r.tools.added.includes(t.name) ? h("span", { class: "sr" }, " new") : null)),
+          r.tools.dropped.map((name) => h("span", { class: "tool dropped" }, name, h("span", { class: "sr" }, " no longer offered")))),
+        openTool ? h("div", { class: "tool-doc" }, h("p", {}, openTool.description), long(KC.json(openTool.parameters), key("tool:" + openTool.name), true)) : null]
+      : null;
+
+    return h("div", { class: "seen", role: "group", "aria-label": "What the model receives in request " + (i + 1) },
+      part("system", "Instructions", instructions.length ? instructions : "none", !instructions.length),
+      part("messages", "Messages", messages, false),
+      part("schema", "Answer must fit", shape || wire ? [shape, text ? null : h("p", { style: "color:var(--quiet);font-size:13px" }, "any text"), wire] : "any text", !shape && !wire),
+      part("tools", "Tools offered", tools || "none", !tools));
+  }
+  // What the model sends back. It is not something the model sees, so it sits outside the box.
+  function reply(lab, runId, i, req, old, isOpen) {
+    const a = KC.request(req, old).answer;
+    if (a.kind === "none") return null;
+    const failed = a.kind === "fail";
+    const who = failed ? "the provider answers HTTP " + a.status + (a.after ? ", after sending " + JSON.stringify(a.after) : "")
+      : a.kind === "tool" ? "the model calls " + a.name : "the model answers";
+    const text = (a.said ? a.said + "\n" : "") + a.text;
+    if (!isOpen) return h("div", { class: "reply" + (failed ? " failed" : "") }, h("span", { class: "reply-who" }, who), h("pre", {}, clip(text, 140)));
+    const prior = old ? KC.request(old, null).answer : null;
+    const key = lab.id + ":" + runId + ":" + i + ":reply";
+    return h("div", { class: "reply" + (failed ? " failed" : "") },
+      h("div", { class: "reply-who" }, who, a.changed ? h("span", { class: "tag" }, "changed") : null),
+      a.changed && prior ? change((prior.said ? prior.said + "\n" : "") + prior.text, text, key, a.kind !== "text") : long(text, key, a.kind !== "text"));
+  }
+  // How big a request is and how much of it an earlier request already held. It sits outside the
+  // box: the model does not see it.
+  const STOPS = { tools: "Its tools differ", "answer schema": "Its answer schema differs", instructions: "Its instructions differ" };
+  function meter(req, old, alone) {
+    const size = req.size;
+    const rep = req.repeat;
+    const parts = [["instructions", size.system], ["tools", size.tools], ["answer schema", size.schema], ["messages", size.messages]].filter((p) => p[1]);
+    const kept = rep && rep.stops === "messages";
+    const line = alone ? null
+      : !rep ? null
+      : kept ? "Prefix kept from request " + (rep.of + 1) + ": " + num(rep.chars) + " of " + num(size.total) + " characters (" + Math.floor(rep.share * 100) + "%) repeat it word for word"
+          + (rep.whole ? ", all of request " + (rep.of + 1) + "." : ", up to message " + (rep.messages + 1) + ".")
+      : STOPS[rep.stops] + " from request " + (rep.of + 1) + "'s, so " + (rep.stops === "instructions" ? "the prefix breaks before the first message." : "a provider's cache can reuse nothing of request " + (rep.of + 1) + ".");
+    return h("div", { class: "meter" },
+      h("p", { class: "meter-size" }, h("b", {}, num(size.total) + " characters"), parts.length > 1 ? ": " + parts.map((p) => p[0] + " " + num(p[1])).join(", ") + "." : ".",
+        old && old.size.total !== size.total ? h("span", { class: "was" }, " Base program: " + num(old.size.total) + ".") : null),
+      kept ? h("div", { class: "bar", "aria-hidden": "true" }, h("span", { style: "width:" + Math.min(100, rep.share * 100).toFixed(1) + "%" })) : null,
+      line ? h("p", { class: "meter-repeat" + (rep && !kept ? " broken" : "") }, line) : null);
   }
 
-  // ------------------------------------------------------------------ the lesson
+  // ---- the home page: go on where the reader left off, show how far each lesson got, and
+  // let one real lab be tried on the page. Its answer stays here; the lab itself is untouched.
+  function home() {
+    const HOME = KC.data;
+    const button = document.getElementById("theme");
+    const label = () => { button.textContent = document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"; };
+    button.addEventListener("click", () => { KC.toggleTheme(); label(); });
+    label();
+    const last = KC.load("last");
+    if (last && document.querySelector('[data-lesson="' + last.lesson + '"]')) {
+      const start = document.getElementById("start");
+      start.textContent = "Continue lesson " + last.lesson.slice(1);
+      start.href = last.lesson + "/index.html#" + last.lab;
+    }
+    for (const item of document.querySelectorAll("[data-lesson]")) {
+      const labs = Object.entries((KC.load(item.dataset.lesson) || { labs: {} }).labs).filter(([id]) => !id.endsWith(".R")).map(([, lab]) => lab);
+      const done = labs.filter((lab) => lab.done).length;
+      if (labs.length) item.querySelector(".progress").textContent = done ? done + " of " + item.dataset.labs + " done" : "started";
+    }
 
-  root.append(
-    el("header", { class: "lesson-head" },
-      el("span", { class: "lesson-num", "aria-hidden": "true" }, String(lesson.number)),
-      el("div", {}, el("h1", {}, el("span", { class: "sr-only" }, `Lesson ${lesson.number}: `), lesson.title), el("p", { class: "summary", html: lesson.summary }))),
-    el("div", { class: "prose", html: lesson.intro }));
-  lesson.labs.filter((lab) => !lab.optional).forEach((lab, i) => root.append(buildLab(lab, i + 1)));
-  const optional = lesson.labs.filter((lab) => lab.optional);
-  if (optional.length) {
-    const fold = el("details", { class: "prose more" }, el("summary", {}, `More what-ifs (${optional.length})`));
-    optional.forEach((lab, i) => fold.append(buildLab(lab, i + 1)));
-    root.append(fold);
+    const lab = HOME.sample;
+    const q = KC.baseQuestion(lab);
+    const s = { pick: null, tool: null };
+    let record = null;
+    const answer = function (shown) {
+      if (!shown && s.pick === null) return;
+      record = { pick: shown ? null : s.pick, right: shown ? null : s.pick === q.answer };
+      s.pick = null;
+      draw();
+    };
+    const program = () => h("ol", { class: "code" }, lab.lines.map((html, i) =>
+      h("li", { class: "row", "data-mark": "same" }, h("span", { class: "ln", "aria-hidden": "true" }, i + 1), h("span", { class: "sign" }), h("code", { html: html || "&nbsp;" }))));
+    function run() {
+      const o = KC.outcome(lab.facts);
+      const requests = lab.facts.requests;
+      return h("div", { class: "fade" },
+        h("div", { class: "strip" }, headline(lab.facts)),
+        requests.map((req, i) => [meter(req, null, requests.length === 1), seen(lab, "base", i, req, null, s, null), reply(lab, "base", i, req, null, true)]),
+        o.ok ? null : h("div", { class: "end" }, h("p", { class: "head" }, o.type + (o.line ? ", line " + o.line : "")), h("pre", {}, o.message)),
+        h("p", { class: "foot" }, "Computed offline by Kedi " + HOME.kedi + " with a scripted model."));
+    }
+    setPick = function (value) { s.pick = value; draw(); };
+    draw = KC.mount(document.getElementById("try"), function () {
+      const frag = document.createDocumentFragment();
+      frag.append(
+        h("div", { class: "try-left" },
+          h("p", { class: "kicker" }, "Lab " + lab.id.slice(1) + ", from lesson " + HOME.lesson.number),
+          h("h3", { html: lab.title }), h("div", { class: "prose", html: lab.intro }),
+          h("div", { class: "code-box" }, program()),
+          h("p", { class: "ask", html: q.prompt }),
+          record
+            ? [feedback(q, record), doneOptions(q, record),
+              h("div", { class: "prose explain", html: "<p>" + lab.prediction.explain + "</p>" }),
+              h("div", { class: "after" }, h("p", {}, "The lab goes on from here. It changes one thing at a time and asks what each change does:"),
+                h("ul", {}, lab.variants.map((variant) => h("li", { html: variant.label }))),
+                h("div", { class: "acts" }, h("a", { class: "btn go", "data-key": "on", href: HOME.lesson.id + "/index.html#" + lab.id }, "Go on in lesson " + HOME.lesson.number)))]
+            : h("form", { onsubmit: (event) => { event.preventDefault(); answer(false); } }, control(lab, q, s, null),
+                h("div", { class: "acts" },
+                  h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(true) }, "Show me"),
+                  h("button", { class: "btn go", type: "submit", "data-key": "go", disabled: s.pick === null }, "Check")))),
+        h("div", { class: "try-right" }, h("p", { class: "pane-title" }, "What the model sees"),
+          record ? run() : h("div", { class: "locked" }, h("b", { class: "display", "aria-hidden": "true" }, "?"), "Answer first. Then the request this program sends appears here.")));
+      return frag;
+    });
+    draw();
   }
-  if (lesson.reverse) root.append(buildReverse(lesson.reverse));
-  if (lesson.outro) root.append(el("div", { class: "prose lesson-outro", html: lesson.outro }));
-  root.append(el("nav", { class: "lesson-nav", "aria-label": "Lessons" },
-    lesson.previous ? el("a", { href: `../${lesson.previous.id}/index.html` }, `Previous: ${lesson.previous.title}`) : el("span"),
-    el("a", { href: "../index.html" }, "All lessons"),
-    lesson.next ? el("a", { href: `../${lesson.next.id}/index.html` }, `Next: ${lesson.next.title}`) : el("span")));
+  const LESSON = KC.data.labs ? KC.data : null;
+  if (!LESSON) return home();
+  const LABS = LESSON.labs.map((lab) => ({ id: lab.id, lesson: LESSON, lab }));
+  if (LESSON.reverse) {
+    // The closing lab works backwards: one change's run is on show, and the question is which
+    // change it was. It is the lab it borrows, with that run open and no changes of its own.
+    const from = LESSON.labs.find((lab) => lab.id === LESSON.reverse.lab);
+    const reverse = LESSON.reverse;
+    LABS.push({ id: LESSON.id + ".R", lesson: LESSON, reverse: true, lab: Object.assign({}, from, {
+      id: LESSON.id + ".R", title: "Work backwards", hash: from.hash + ":r", variants: [], shown: from.variants[reverse.answer],
+      intro: "<p>The requests on the right came from lab " + from.id.slice(1) + "'s program after one of its changes. The program shown is the base one. Read the requests, then say which change it was.</p>",
+      prediction: { kind: "choice", question: reverse.question, choices: reverse.choices.map((text) => ({ text })), answer: reverse.answer, explain: reverse.explain },
+    }) });
+  }
+  const no = (id) => id.slice(1);
+  const put = (parent, ...kids) => parent.append(...kids.filter((kid) => kid !== null && kid !== undefined));
+
+  // ---- state: one record per lab. The answers are kept in the reader's browser, for the lab as built.
+  const was = KC.load(LESSON.id);
+  const kept = was && was.version === LESSON.version ? was : { labs: {} };
+  const asked = LABS.find((e) => e.id === location.hash.slice(1));
+  let current = asked ? asked.id : LABS.some((e) => e.id === kept.current) ? kept.current : LABS[0].id;
+  let pane = "program";    // small screens show one workspace pane at a time
+  let sheet = true;        // small screens: is the coach open
+  let cursorAt = { key: "", at: null };   // where the keyboard is in the program
+  const store = {};
+  for (const e of LABS) {
+    const before = kept.labs[e.id];
+    if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, browse: undefined, tab: null, tool: null };
+  }
+  const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, browse: undefined, tab: null, tool: null });
+  function keep() {
+    const labs = {};
+    for (const e of LABS) {
+      const s = store[e.id];
+      if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, done: s.step === stepsOf(e.lab).length - 1 };
+    }
+    KC.save(LESSON.id, { version: LESSON.version, current, labs });
+    KC.save("last", { lesson: LESSON.id, lab: current });
+  }
+
+  function stepsOf(lab) {
+    return [{ t: "read" }, { t: "predict" }].concat(lab.variants.map((v, k) => ({ t: "change", k, v })), [{ t: "keep" }]);
+  }
+  const recordOf = (s, step) => (step.t === "predict" ? s.base : step.t === "change" ? s.seen[step.v.id] || null : null);
+  const questionOf = (lab, step) => (step.t === "predict" ? KC.baseQuestion(lab) : step.t === "change" ? KC.questions(lab)[step.k] : null);
+  const isOpen = (s, step) => step.t === "read" || step.t === "keep" || !!recordOf(s, step);
+  // The panel is linear: no step past the first unanswered question.
+  const reach = (lab, s) => { const list = stepsOf(lab); const i = list.findIndex((step) => !isOpen(s, step)); return i < 0 ? list.length - 1 : i; };
+
+  function go(entry, index) {
+    const s = stateOf(entry.id);
+    s.step = Math.max(0, Math.min(reach(entry.lab, s), index));
+    s.pick = null; s.browse = undefined; s.tab = null; s.tool = null;
+    pane = "program"; sheet = true;
+    draw();
+  }
+  setPick = function (value) { stateOf(current).pick = value; draw(); };
+  function answer(entry, shown) {
+    const s = stateOf(entry.id);
+    const step = stepsOf(entry.lab)[s.step];
+    const q = questionOf(entry.lab, step);
+    if (q && q.type === "order" && s.pick === null) s.pick = q.items.map((item) => item.id);
+    if (!q || recordOf(s, step) || (!shown && s.pick === null)) return;
+    const record = { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) };
+    if (step.t === "predict") s.base = record; else s.seen[step.v.id] = record;
+    s.pick = null; s.tab = null; s.tool = null; s.browse = undefined;   // the answer shows its own run
+    pane = "model";
+    draw();
+  }
+  function score() {
+    let right = 0, total = 0;
+    for (const s of Object.values(store)) {
+      for (const record of [s.base].concat(Object.values(s.seen))) {
+        if (record && record.right !== null) { total += 1; right += record.right ? 1 : 0; }
+      }
+    }
+    return { right, total };
+  }
+
+  // ---- which program and which run the workspace shows
+  function showing(lab, s, step) {
+    const byId = (id) => (id === "base" ? null : lab.variants.find((v) => v.id === id));
+    if (lab.shown) return { edit: null, run: lab.shown, open: true, banner: false, browsing: false };
+    if (s.browse !== undefined) return { edit: byId(s.browse), run: byId(s.browse), open: true, banner: false, browsing: true };
+    if (step.t === "change") {
+      const done = !!s.seen[step.v.id];
+      return { edit: step.v, run: done ? step.v : null, open: true, banner: !done, browsing: false };
+    }
+    return { edit: null, run: null, open: !!s.base, banner: false, browsing: false };
+  }
+
+  // ---- top bar
+  function bar(entry, s, list) {
+    const sc = score();
+    const step = list[s.step];
+    const far = reach(entry.lab, s);
+    const seg = (label, record, target, here) => h("button", { class: "seg " + (record ? toneOf(record) : ""), type: "button", "aria-label": label, "aria-current": here ? "step" : null, disabled: target > far, onclick: () => go(entry, target) });
+    return h("header", { class: "bar" },
+      h("div", { class: "bar-row" },
+        h("a", { class: "brand", href: "../index.html", title: "All lessons" }, h("img", { src: "../assets/kedi-logo.svg", alt: "Kedi" }), h("span", {}, "course")),
+        h("nav", { class: "labs", "aria-label": "Labs of lesson " + LESSON.number }, LABS.map((e) =>
+          h("button", { class: "lab-pick" + (e.lab.optional ? " optional" : ""), type: "button", "data-key": "lab:" + e.id, "aria-current": e.id === current ? "true" : null,
+            title: e.lab.title + (e.lab.optional ? " (optional)" : ""),
+            onclick: () => { current = e.id; go(e, stateOf(e.id).step); } }, h("b", {}, e.reverse ? "Backwards" : no(e.id)), e.reverse ? null : h("span", { html: e.lab.title })))),
+        h("div", { class: "bar-end" },
+          h("p", { "aria-live": "polite" }, sc.total ? [h("b", {}, sc.right + " of " + sc.total), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet")),
+          h("button", { class: "theme", type: "button", "data-key": "theme", onclick: () => { KC.toggleTheme(); draw(); } }, document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"))),
+      h("div", { class: "segs", role: "group", "aria-label": "Steps of " + (entry.reverse ? "the closing lab" : "lab " + no(entry.id)) },
+        seg("Prediction", s.base, 1, step.t === "read" || step.t === "predict"),
+        entry.lab.variants.map((v, k) => seg("Change " + (k + 1), s.seen[v.id], 2 + k, step.v === v)),
+        seg("Takeaway", null, list.length - 1, step.t === "keep")));
+  }
+
+  // ---- the coach
+  function coach(entry, s, list) {
+    const lab = entry.lab;
+    const step = list[s.step];
+    const q = questionOf(lab, step);
+    const record = recordOf(s, step);
+    const asking = !!q && !record;
+    const at = LABS.indexOf(entry);
+    const next = LABS[at + 1] || null;
+    let body, primary, alt = null;
+    const land = { tabindex: "-1", "data-land": true, class: "display keep-on-peek" };
+
+    if (step.t === "read") {
+      body = at === 0
+        ? [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number),
+          h("h1", land, LESSON.title), h("div", { class: "prose", html: LESSON.intro }),
+          h("h2", { class: "display" }, "Lab " + no(lab.id) + ": ", h("span", { html: lab.title })), h("div", { class: "prose", html: lab.intro })]
+        : [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ", " + LESSON.title + (lab.optional ? ". Optional lab" : "")),
+          h("h1", Object.assign({}, land, { html: lab.title })), h("div", { class: "prose", html: lab.intro })];
+      primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Start");
+    } else if (step.t === "keep") {
+      const all = [s.base].concat(Object.values(s.seen)).filter((r) => r && r.right !== null);
+      const sc = score();
+      body = entry.reverse
+        ? [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ": what it showed"),
+          h("h1", land, LESSON.title), h("div", { class: "prose", html: LESSON.outro }),
+          h("p", { class: "tally" }, sc.total ? "You called " + sc.right + " of " + sc.total + " right in this lesson." : "You looked at every answer in this lesson without guessing.")]
+        : [h("p", { class: "kicker keep-on-peek" }, "Lab " + no(lab.id) + ": keep this"),
+          h("h1", Object.assign({}, land, { html: lab.takeaway.replace(/^<p>|<\/p>\s*$/g, ""), style: "font-size:22px;line-height:1.25" })),
+          h("p", { class: "tally" }, all.length ? "You called " + all.filter((r) => r.right).length + " of " + all.length + " right in this lab." : "You looked at every answer in this lab without guessing."),
+          h("p", { class: "prose" }, "The workspace stays open: use the tabs above the program to look at any run again.")];
+      primary = next
+        ? h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => { current = next.id; go(next, stateOf(next.id).step); } }, next.reverse ? "Work backwards" : "Lab " + no(next.id))
+        : LESSON.next
+          ? h("a", { class: "btn go", "data-key": "go", href: "../" + LESSON.next.id + "/index.html" }, "Lesson " + (LESSON.number + 1))
+          : h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons");
+    } else {
+      const isChange = step.t === "change";
+      const head = [h("p", { class: "kicker keep-on-peek" }, isChange ? "Change " + (step.k + 1) + " of " + lab.variants.length : entry.reverse ? "Which change was it?" : "Predict"),
+        isChange ? h("h1", Object.assign({}, land, { html: step.v.label })) : h("h1", Object.assign({}, land, { html: q.prompt }))];
+      if (asking) {
+        body = head.concat([
+          isChange ? h("p", { class: "ask", html: q.prompt }) : null,
+          h("form", { id: "ask", onsubmit: (event) => { event.preventDefault(); answer(entry); } }, control(lab, q, s, step.v || null)),
+          q.type === "line" ? h("p", { class: "hint" }, "You can also click the line in the program.") : null,
+          q.parts ? h("p", { class: "hint" }, "You can also click the part in the base program's request.") : null,
+          h("p", { class: "hint keys" }, q.type === "line" || q.type === "order" ? null : [h("kbd", {}, "1"), "–", h("kbd", {}, "9"), " answer, "], h("kbd", {}, "Enter"), " check")]);
+        alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, "Show me");
+        primary = h("button", { class: "btn go", type: "submit", form: "ask", "data-key": "go", disabled: s.pick === null && q.type !== "order" }, "Check");
+      } else {
+        const sw = isChange ? KC.swap(lab, step.v) : null;
+        body = head.concat([
+          isChange ? h("p", { class: "ask", html: q.prompt }) : null,
+          feedback(q, record), doneOptions(q, record),
+          sw ? h("p", { class: "swap" }, sw.same
+            ? [h("span", {}, h("b", {}, "Still: "), sw.now), h("span", {}, h("b", {}, "Changed: "), sw.changed.length ? sw.changed.join("; ") : "nothing in the requests")]
+            : [h("span", {}, h("b", {}, "Before: "), sw.before), h("span", {}, h("b", {}, "Now: "), sw.now)]) : null,
+          h("div", { class: "prose", html: "<p>" + (isChange ? step.v.explain : lab.prediction.explain) + "</p>" })]);
+        primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Continue");
+      }
+    }
+    return h("aside", { class: "coach" + (asking ? " turn" : "") + (sheet ? "" : " peek"), "aria-label": "Challenge", "data-lab": lab.id, "data-step": s.step, "data-asking": String(asking) },
+      h("button", { class: "sheet-toggle", type: "button", "data-key": "sheet", "aria-label": sheet ? "Shrink the question" : "Open the question", "aria-expanded": String(sheet), onclick: () => { sheet = !sheet; draw(); } }),
+      h("div", { class: "coach-body", "data-scroll": "coach:" + entry.id + ":" + s.step + ":" + !!record }, body),
+      h("div", { class: "coach-foot" },
+        h("button", { class: "btn back", type: "button", "data-key": "back", disabled: s.step === 0, onclick: () => go(entry, s.step - 1) }, "Back"),
+        alt, primary));
+  }
+
+  // ---- the program, with Kedi's own hover text and diagnostics
+  function editor(entry, s, step, view) {
+    const lab = entry.lab;
+    const variant = view.edit;
+    const runId = variant ? variant.id : "base";
+    const notes = lab.editor[runId];
+    const rows = KC.rows(lab, variant);
+    const q = questionOf(lab, step);
+    const record = recordOf(s, step);
+    const here = !view.browsing && q && q.type === "line";         // this program is the one the line question is about
+    const picking = here && !record;
+    const revealed = variant ? !!s.seen[variant.id] : !!s.base;     // diagnostics wait for the run to be seen
+    const diags = revealed ? notes.diags : [];
+    const diagsOn = (line) => diags.filter((d) => line >= d.l1 && line <= (d.c2 === 0 ? d.l2 - 1 : d.l2));
+
+    const card = h("div", { class: "card", hidden: true, role: "status" });
+    const list = h("ol", { class: "code" + (picking ? " picking" : ""), tabindex: "0", "data-key": "code",
+      "aria-label": "Program. Arrow keys move through it and show Kedi's note on each part." + (picking ? " Enter picks the line." : "") },
+      rows.map(function (row) {
+        const line = row.n ? row.n - 1 : null;
+        const found = line === null ? [] : diagsOn(line);
+        const code = row.html !== undefined ? h("code", { html: row.html || "&nbsp;" }) : h("code", {}, row.text);
+        if (line !== null) decorate(code, notes.lines[line].segs);
+        let cls = "row";
+        if (found.length) cls += " diag-" + (found.some((d) => d.severity === "error") ? "error" : "warning");
+        if (here && row.n) {
+          if (!record && s.pick === row.n) cls += " is-picked";
+          if (record && q.answer === row.n) cls += " is-right";
+          if (record && record.right === false && record.pick === row.n) cls += " is-wrong";
+        }
+        return h("li", { class: cls, "data-mark": row.mark, "data-n": row.n || null, "data-h": line !== null && notes.lines[line].stmt !== null ? notes.lines[line].stmt : null },
+          h("span", { class: "ln", "aria-hidden": "true" }, row.n || ""),
+          h("span", { class: "sign" }, row.mark === "added" ? "+" : row.mark === "removed" ? "−" : found.length ? "!" : "",
+            row.mark === "same" ? null : h("span", { class: "sr" }, row.mark === "added" ? " added line: " : " removed line: ")),
+          code);
+      }));
+
+    // hover text: pointer, keyboard and tap share one card
+    const body = h("div", { class: "pane-body", "data-scroll": "editor:" + lab.id + ":" + runId }, list);
+    const paneEl = h("section", { class: "pane editor", "data-off": String(pane !== "program"), "aria-label": "Program" });
+    const cursorKey = lab.id + ":" + runId;
+    if (cursorAt.key !== cursorKey) cursorAt = { key: cursorKey, at: null };
+    let cursor = cursorAt.at;                                       // the keyboard's place survives a redraw
+    const floats = () => !picking && matchMedia("(hover: hover) and (pointer: fine)").matches && paneEl.clientWidth >= 420;
+    function show(target) {
+      list.querySelectorAll(".is-cursor").forEach((node) => node.classList.remove("is-cursor"));
+      const row = target && target.closest(".row");
+      const id = target && target.dataset.h !== undefined ? target.dataset.h : row && row.dataset.h;
+      const found = row && row.dataset.n ? diagsOn(Number(row.dataset.n) - 1) : [];
+      if (!target || (id === undefined && !found.length)) { card.hidden = true; return; }
+      target.classList.add("is-cursor");
+      card.replaceChildren(
+        ...found.map((d) => h("div", { class: "card-diag " + d.severity }, h("b", {}, d.severity + " " + d.code), d.message)),
+        ...(id !== undefined ? [h("div", { class: "card-doc", html: notes.texts[Number(id)] })] : []),
+        h("div", { class: "card-from" }, "Kedi's language server, as your editor shows it"));
+      card.hidden = false;
+      if (!floats()) { card.className = "card dock"; card.style.cssText = ""; return; }
+      card.className = "card float";
+      const box = paneEl.getBoundingClientRect();
+      const at = target.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const left = Math.max(8, Math.min(at.left - box.left, box.width - card.offsetWidth - 8));
+      const below = rowBox.bottom - box.top + 6;
+      const top = below + card.offsetHeight > box.height - 8 ? Math.max(8, rowBox.top - box.top - card.offsetHeight - 6) : below;
+      card.style.cssText = "left:" + left + "px;top:" + top + "px";
+    }
+    const targetsOf = (row) => [row].concat([...row.querySelectorAll(".hv")]);
+    list.addEventListener("mouseover", (event) => show(event.target.closest(".hv") || event.target.closest(".row")));
+    list.addEventListener("mouseleave", () => { if (document.activeElement !== list) show(null); });
+    list.addEventListener("blur", () => show(null));
+    list.addEventListener("click", function (event) {
+      const row = event.target.closest(".row");
+      if (picking && row && row.dataset.n) return setPick(Number(row.dataset.n));
+      show(event.target.closest(".hv") || row);
+    });
+    list.addEventListener("keydown", function (event) {
+      const all = [...list.querySelectorAll(".row")];
+      if (!cursor) cursor = cursorAt.at = { r: 0, i: 0 };
+      cursor.r = Math.min(cursor.r, all.length - 1);
+      const move = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] }[event.key];
+      if (move) {
+        event.preventDefault(); event.stopPropagation();
+        cursor.r = Math.max(0, Math.min(all.length - 1, cursor.r + move[0]));
+        if (move[0]) cursor.i = 0;
+        const targets = targetsOf(all[cursor.r]);
+        cursor.i = Math.max(0, Math.min(targets.length - 1, cursor.i + move[1]));
+        show(targets[cursor.i]);
+        targets[cursor.i].scrollIntoView({ block: "nearest", inline: "nearest" });
+      } else if ((event.key === "Enter" || event.key === " ") && picking && all[cursor.r].dataset.n) {
+        event.preventDefault(); event.stopPropagation();
+        setPick(Number(all[cursor.r].dataset.n));
+      } else if (event.key === "Escape") show(null);
+    });
+    list.addEventListener("focus", function () {
+      if (!list.matches(":focus-visible")) return;
+      const all = list.querySelectorAll(".row");
+      if (!cursor) cursor = cursorAt.at = { r: 0, i: 0 };
+      cursor.r = Math.min(cursor.r, all.length - 1);
+      const targets = targetsOf(all[cursor.r]);
+      show(targets[Math.min(cursor.i, targets.length - 1)]);
+    });
+
+    const tab = (id, label, enabled) => h("button", { class: "run", type: "button", "data-key": "run:" + id, "aria-pressed": String(runId === id), disabled: !enabled,
+      title: id === "base" ? "The base program" : KC.plain(lab.variants.find((v) => v.id === id).label),
+      onclick: () => { const natural = step.t === "change" ? step.v.id : "base"; s.browse = id === natural ? undefined : id; s.tab = null; s.tool = null; draw(); } }, label);
+    put(paneEl,
+      h("div", { class: "pane-head" }, h("h2", {}, "program.kedi"),
+        h("div", { class: "runs", role: "group", "aria-label": "Runs you have seen" },
+          tab("base", "base", !!s.base || step.t !== "change"),
+          lab.variants.map((v, k) => tab(v.id, KC.letter(k), !!s.seen[v.id] || (step.t === "change" && step.v === v))))),
+      body,
+      variant && variant.model_only ? h("p", { class: "pane-note" }, "The program is the same. Only the model's answers change.") : null,
+      diags.length ? h("div", { class: "problems" }, h("h3", {}, "Problems, as your editor lists them"),
+        diags.map((d) => h("button", { class: "problem " + d.severity, type: "button", onclick: () => { const row = list.querySelector('.row[data-n="' + (d.l1 + 1) + '"]'); if (row) { row.scrollIntoView({ block: "nearest" }); show(row); } } },
+          h("span", { class: "where" }, "line " + (d.l1 + 1)), h("span", {}, d.message), h("span", { class: "code-id" }, d.severity + " " + d.code)))) : null,
+      card);
+    return paneEl;
+  }
+  // Wrap the character ranges Kedi gave a hover for; a range may cross highlight spans.
+  function decorate(code, segs) {
+    if (!segs.length) return;
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    let offset = 0;
+    for (const node of nodes) {
+      const start = offset;
+      const end = (offset += node.data.length);
+      const hits = segs.filter(([s, e]) => s < end && e > start);
+      if (!hits.length) continue;
+      const parts = [];
+      let pos = start;
+      for (const [s, e, id] of hits) {
+        const a = Math.max(s, start), b = Math.min(e, end);
+        if (a > pos) parts.push(node.data.slice(pos - start, a - start));
+        parts.push(h("span", { class: "hv", "data-h": id }, node.data.slice(a - start, b - start)));
+        pos = b;
+      }
+      if (pos < end) parts.push(node.data.slice(pos - start));
+      node.replaceWith(...parts);
+    }
+  }
+
+  // ---- what the model sees: the run in order, one request open at a time
+  function inspector(entry, s, step, view) {
+    const lab = entry.lab;
+    const q = questionOf(lab, step);
+    const asking = !!q && !recordOf(s, step);
+    const head = h("div", { class: "pane-head" }, h("h2", {}, "What the model sees"));
+    const paneEl = h("section", { class: "pane inspect", "data-off": String(pane !== "model"), "aria-label": "What the model sees" });
+    if (!view.open) {
+      paneEl.append(head, h("div", { class: "locked" }, h("b", { class: "display", "aria-hidden": "true" }, "?"), "Answer first. Then every request this program sends appears here."));
+      return paneEl;
+    }
+    const variant = view.run;
+    const runId = variant ? variant.id : "base";
+    const facts = variant ? variant.facts : lab.facts;
+    const cmp = variant ? KC.compare(lab.facts, facts) : null;
+    const o = KC.outcome(facts);
+    const n = facts.requests.length;
+    const sw = variant ? KC.swap(lab, variant) : null;
+    const partPick = asking && q.parts && view.banner ? q : null;
+    // Open the first request a change touched; the reader may open another, or close them all.
+    let openAt = s.tab === null ? (cmp ? Math.max(0, cmp.requests.findIndex((c) => c.status !== "same")) : 0) : s.tab;
+    if (openAt >= n || (partPick && openAt < 0)) openAt = 0;
+    const items = facts.requests.map(function (req, i) {
+      const c = cmp ? cmp.requests[i] : null;
+      const old = variant && c.status !== "new" ? lab.facts.requests[i] : null;
+      const isOpen = i === openAt;
+      const last = req.messages[req.messages.length - 1];
+      const together = facts.requests.filter((other) => other.group === req.group).length > 1;
+      return h("li", { class: "rq" + (isOpen ? " open" : "") },
+        h("button", { class: "rq-head", type: "button", "data-key": "rq:" + i, "aria-expanded": String(isOpen),
+          onclick: () => { s.tab = isOpen && !partPick ? -1 : i; s.tool = null; draw(); } },
+          h("span", { class: "rq-n" }, i + 1),
+          h("span", { class: "rq-title" }, "Request " + (i + 1), c && c.status !== "same" ? h("span", { class: "tag" }, c.status) : null,
+            together ? h("span", { class: "tag plain" }, "sent together") : null),
+          isOpen ? h("span", { class: "rq-brief mono" }, "to " + req.model)
+                 : h("span", { class: "rq-brief" }, h("b", {}, (last.role === "tool" ? "tool result" : last.role) + ": "), clip(last.text, 90)),
+          h("span", { class: "rq-chev", "aria-hidden": "true" })),
+        isOpen ? meter(req, old, n === 1) : null,
+        isOpen ? seen(lab, runId, i, req, old, s, partPick) : null,
+        reply(lab, runId, i, req, old, isOpen));
+    });
+    for (let i = 0; cmp && i < cmp.gone; i += 1) items.push(h("li", { class: "ghost" }, "Request " + (n + i + 1) + " ", h("span", { class: "tag gone" }, "not sent")));
+    if (!n) items.push(h("li", { class: "nothing" }, o.ok ? "This program sends nothing to a model." : "Nothing was sent. Kedi stopped the program first."));
+    if (!o.ok) items.push(h("li", { class: "end" }, h("p", { class: "head" }, o.type + (o.line ? ", line " + o.line : "")), h("pre", {}, o.message)));
+    if (facts.stdout) items.push(h("li", { class: "end printed" }, h("p", { class: "head" }, "Printed"), h("pre", {}, facts.stdout.trimEnd())));
+    paneEl.append(head,
+      h("div", { class: "pane-body fade", "data-scroll": "inspect:" + lab.id + ":" + runId + ":" + view.banner },
+        view.banner ? h("p", { class: "banner" }, "This is the base program's run. Answer, and the run with this change replaces it.") : null,
+        h("div", { class: "strip" },
+          headline(facts),
+          n > 1 ? h("p", { class: "was" }, num(facts.requests.reduce((sum, r) => sum + r.size.total, 0)) + " characters sent in all, "
+            + num(facts.requests.reduce((sum, r) => sum + (r.repeat && r.repeat.chars || 0), 0)) + " of them a repeat of an earlier request.") : null,
+          facts.max_in_flight ? h("p", { class: "was" }, facts.max_in_flight > 1
+            ? "At most " + facts.max_in_flight + " requests were in flight at once. Requests sent together are listed in a fixed order, not the order they left in."
+            : "One request at a time: each left after the one before had its answer.") : null,
+          sw ? h("p", { class: "was" }, !sw.same ? "Base program: " + sw.before : sw.changed.length ? "Same count and result as the base program. Changed: " + sw.changed.join("; ") + "." : "Same as the base program: nothing in the requests changed.") : null),
+        h("ol", { class: "run-list", "aria-label": "The run, in order" }, items),
+        h("p", { class: "foot" }, "Computed offline by Kedi " + entry.lesson.kedi + " with a scripted model. This is Kedi's part of each request. "
+          + "A prefix that repeats word for word is what a provider's cache can reuse; whether it does depends on the provider and on the size."
+          + (facts.requests.some((r) => r.answer && r.answer.fail !== undefined) ? " A failed request shows a typical error body, not a recorded one." : ""))));
+    return paneEl;
+  }
+
+  // ---- draw
+  const app = document.getElementById("app");
+  const paint = KC.mount(app, function () {
+    const entry = LABS.find((e) => e.id === current);
+    const s = stateOf(current);
+    const list = stepsOf(entry.lab);
+    const step = list[s.step];
+    const view = showing(entry.lab, s, step);
+    const wsTab = (id, label) => h("button", { class: "ws-tab", type: "button", "data-key": "ws:" + id, "aria-pressed": String(pane === id), onclick: () => { pane = id; draw(); } }, label);
+    const frag = document.createDocumentFragment();
+    frag.append(bar(entry, s, list),
+      h("div", { class: "body" },
+        coach(entry, s, list),
+        h("div", { class: "ws-tabs", role: "group", "aria-label": "Workspace" }, wsTab("program", "Program"), wsTab("model", "What the model sees")),
+        editor(entry, s, step, view), inspector(entry, s, step, view)));
+    return frag;
+  });
+  // When a run first appears, bring the first thing a change touched into view, inside the pane.
+  let lastRun = "";
+  draw = function () {
+    paint();
+    keep();
+    if (location.hash.slice(1) !== current) history.replaceState(null, "", "#" + current);
+    const body = document.querySelector(".pane.inspect .pane-body");
+    if (!body || !body.clientHeight || body.dataset.scroll === lastRun) return;
+    lastRun = body.dataset.scroll;
+    const mark = body.querySelector(".diff-row.added, .diff-row.removed, .msg.new, .tool.added, .tool.dropped");
+    if (!mark) return;
+    const top = mark.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    if (top + 70 > body.clientHeight) body.scrollTop = Math.max(0, top - 96);
+  };
+  draw();
+  addEventListener("hashchange", function () {
+    const entry = LABS.find((e) => e.id === location.hash.slice(1));
+    if (entry && entry.id !== current) { current = entry.id; go(entry, stateOf(entry.id).step); }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+    const entry = LABS.find((e) => e.id === current);
+    const s = stateOf(current);
+    const step = stepsOf(entry.lab)[s.step];
+    const q = questionOf(entry.lab, step);
+    const asking = !!q && !recordOf(s, step);
+    const el = event.target;
+    const inControl = el instanceof HTMLElement && el.matches("button, a, summary, input, .code");
+    if (asking && /^[0-9]$/.test(event.key) && !(el instanceof HTMLElement && el.matches(".code"))) {
+      const n = Number(event.key);
+      if (q.type === "number" && n <= q.max) setPick(n);
+      else if (q.type === "choice" && n >= 1 && n <= q.options.length) setPick(n - 1);
+    } else if (event.key === "Enter" && !inControl) {
+      if (asking) answer(entry); else go(entry, s.step + 1);
+    }
+  });
 })();

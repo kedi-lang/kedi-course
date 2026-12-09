@@ -14,15 +14,13 @@ base: |
 answers:
   - {city: Paris}
 predict:
-  kind: choice
-  question: Where does Kedi put its artifact instructions?
-  choices:
-    - text: First, before the template instructions.
-      when: "system(0)[0] == 'artifacts.instructions'"
-    - text: Between the template instructions and yours.
-      when: "system(0)[1] == 'artifacts.instructions'"
-    - text: Last, after your instructions.
-      when: "system(0)[-1] == 'artifacts.instructions'"
+  kind: order
+  question: This request carries three instruction parts. Put them in the order Kedi sends them.
+  of: "system(0)"
+  labels:
+    template.instructions: Kedi's rules for filling the template
+    profile.instructions: "Your `> instructions:`"
+    artifacts.instructions: Kedi's artifact instructions
   explain: |
     First the template instructions, then yours after `</TemplateInstructions>`, then the
     artifact instructions. Every part Kedi can send has a fixed place in this order, and no

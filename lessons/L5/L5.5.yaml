@@ -1,0 +1,102 @@
+id: L5.5
+title: Forgetting on purpose
+intro: |
+  A conversation that replays everything grows with every ask. A history processor is a
+  procedure that looks at the conversation before each request and returns what to send. This
+  one keeps the most recent exchange and drops the ones before it. The program asks three
+  questions in one conversation; the model answers `The Loire.`, `The Po.` and `The Ebro.`
+  Processors work in agent mode only, and artifacts are off here to keep the requests short.
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  > artifacts:
+      enabled: false
+  @keep_recent(ctx: Any) -> list[Any]:
+      = `ctx.keep_recent_groups(1)`
+  > history:
+      enabled: true
+      processor: `keep_recent`
+  > instructions: Be brief.
+  [france] << Name a river in France.
+  [italy] << And one in Italy?
+  [spain] << And one in Spain?
+  = <france> <italy> <spain>
+answers:
+  - {text: The Loire.}
+  - {text: The Po.}
+  - {text: The Ebro.}
+predict:
+  kind: number
+  question: Without the processor, the third request would hold five messages. How many does it hold?
+  of: "len(messages(2))"
+  explain: |
+    Three: the question about Italy, its answer, and the question about Spain. The processor
+    kept the last finished exchange and the current question, and dropped the exchange about
+    France. The request is smaller, and the model no longer knows the Loire was ever
+    mentioned. There is a second cost, and Kedi's editor names it where the processor is set
+    (`K-HISTORY-PREFIX-CACHE`): request 3 no longer starts with request 2. Its first message
+    is a different one, so only the instructions repeat, and a provider's cache has to read
+    the conversation again from its first message.
+assert:
+  - "requests == 3"
+  - "[m['text'] for m in messages(2)] == ['And one in Italy?', 'The Po.', 'And one in Spain?']"
+  - "len(messages(1)) == 3 and continues(1) == 0"
+  - "continues(2) is None and stops(2) == 'messages' and kept(2) == size(2, 'system')"
+  - "warnings == ['K-HISTORY-PREFIX-CACHE']"
+variants:
+  - id: keep-two
+    label: "Keep two exchanges: `keep_recent_groups(2)`"
+    edits:
+      - find: "ctx.keep_recent_groups(1)"
+        replace: "ctx.keep_recent_groups(2)"
+    ask:
+      kind: choice
+      question: Does request 3 start with all of request 2 again?
+      choices:
+        - text: Yes. With two exchanges kept, nothing has to be dropped yet.
+          when: "continues(2) == 1"
+        - text: No. A processor rewrites the conversation whenever it runs.
+          when: "continues(2) is None"
+    explain: |
+      Yes. Only two exchanges are finished when request 3 is built, so the processor returns
+      the conversation as it is, and Kedi sends it unchanged: five messages, starting with all
+      of request 2. A fourth ask would drop the first exchange and break the prefix then. A
+      processor that trims a little on every request breaks it on every request; one that
+      trims rarely, and a lot at once, leaves most requests reusable.
+    assert:
+      - "len(messages(2)) == 5"
+      - "continues(2) == 1"
+      - "warnings == ['K-HISTORY-PREFIX-CACHE']"
+  - id: no-processor
+    label: "Remove the `processor:` line"
+    edits:
+      - find: "    processor: `keep_recent`\n"
+        replace: ""
+    ask:
+      kind: number
+      question: The editor shows 1 warning on the base program. How many does it show on this one?
+      of: "len(warnings)"
+    explain: |
+      None. The warning is about the processor, not about history: with nothing rewriting it,
+      the conversation only grows at its end, and every request starts with the one before
+      it. The third request holds all five messages.
+    assert:
+      - "warnings == []"
+      - "len(messages(2)) == 5 and continues(2) == 1"
+  - id: direct
+    label: "Run it in direct mode (`> adapter: pydantic`)"
+    edits:
+      - find: "> agent: pydantic"
+        replace: "> adapter: pydantic"
+    ask:
+      kind: number
+      question: How many requests does the program send now?
+      of: requests
+    explain: |
+      None. A history processor is an agent-mode feature, and Kedi refuses the first ask
+      before sending it. In direct mode a conversation is replayed whole or not at all.
+    assert:
+      - "requests == 0"
+      - "not ok"
+      - "'agent-mode feature' in error"
+takeaway: A history processor decides what the next request replays. Dropping old turns keeps requests small, takes those turns away from the model, and breaks the repeated start a provider's cache could have reused.

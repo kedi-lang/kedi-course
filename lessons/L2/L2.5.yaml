@@ -1,0 +1,95 @@
+id: L2.5
+title: An attachment in a conversation
+intro: |
+  `<<cat>>` attaches the image and writes its ID in the sentence, as in lab L2.2. This program
+  asks two questions about the same image, in one conversation. The model answers `A cat.` and
+  `Black.`
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > import: media
+  > history: enabled
+  [cat: Image] = `image("cat.png")`
+  [kind] << What animal is in <<cat>>?
+  [color] << What color is <<cat>>?
+  = <kind> <color>
+answers:
+  - {text: A cat.}
+  - {text: Black.}
+predict:
+  kind: number
+  question: Two requests go out. Counting both, how many times is the image attached?
+  of: "sum(text.count('<image id=') for text in users())"
+  explain: |
+    Twice: once in each request, and both times in the first question. The second request
+    replays that question with its attachment, and the new question only writes the ID,
+    `What color is cat?`. Kedi does not attach a value again when the conversation it replays
+    already holds it under the same ID. The image is still sent with every request of the
+    conversation, as part of the start that repeats, and that start is what a provider's cache
+    can reuse.
+assert:
+  - "requests == 2"
+  - "[m['text'].count('<image id=') for m in messages(1)] == [1, 0, 0]"
+  - "messages(1)[2]['text'] == 'What color is cat?'"
+  - "continues(1) == 0"
+variants:
+  - id: no-history
+    label: "Remove `> history: enabled`"
+    edits:
+      - find: "> history: enabled\n"
+        replace: ""
+    ask:
+      kind: choice
+      question: Where is the image in the second request now?
+      choices:
+        - text: Nowhere. The model saw it in the first request.
+          when: "not any('<image id=' in m['text'] for m in messages(1))"
+        - text: Attached to the second question. Nothing is replayed, so nothing holds it.
+          when: "len(messages(1)) == 1 and '<image id=' in messages(1)[0]['text']"
+        - text: In the replayed first question, as before.
+          when: "len(messages(1)) == 3"
+    explain: |
+      Attached to the second question. Without history each ask is a conversation of its own,
+      so each one has to bring the image itself. The two requests now differ from their first
+      message on, and neither is the start of the other.
+    assert:
+      - "len(messages(1)) == 1"
+      - "messages(1)[0]['text'].count('<image id=') == 1"
+      - "kept(1) == 0"
+  - id: other-image
+    label: "Ask the second question about another image, `cat2.png`"
+    edits:
+      - find: "[color] << What color is <<cat>>?"
+        replace: "[other: Image] = `image(\"cat2.png\")`\n[color] << What color is <<other>>?"
+    ask:
+      kind: number
+      question: How many images does the second request carry?
+      of: "sum(m['text'].count('<image id=') for m in messages(1))"
+    explain: |
+      Two: the first image in the replayed question, and the new one attached to the new
+      question under its own ID. A conversation keeps every attachment it has shown, so each
+      new image makes every later request larger.
+    assert:
+      - "[m['text'].count('<image id=') for m in messages(1)] == [1, 0, 1]"
+      - "'<image id=\"other\"' in messages(1)[2]['text']"
+  - id: text-id
+    label: "Write only the name the second time: `What color is cat?`"
+    edits:
+      - find: "[color] << What color is <<cat>>?"
+        replace: "[color] << What color is cat?"
+    ask:
+      kind: choice
+      question: Does the second request change?
+      choices:
+        - text: "Yes. Without `<<cat>>` the image is gone from it."
+          when: "not any('<image id=' in m['text'] for m in messages(1))"
+        - text: "No. It is the same request, word for word."
+          when: "[m['text'] for m in messages(1)] == [m['text'] for m in was['messages'](1)]"
+    explain: |
+      The same request. The reference had nothing left to attach, so all it added was the
+      word `cat`. What differs is the program: `<<cat>>` says the question is about that
+      value and would attach it wherever the conversation did not hold it, and the plain word
+      relies on the reader to know.
+    assert:
+      - "[m['text'] for m in messages(1)] == [m['text'] for m in was['messages'](1)]"
+takeaway: In a conversation an attachment is sent where it was first referenced and replayed from there. A later reference to the same value writes only its ID.

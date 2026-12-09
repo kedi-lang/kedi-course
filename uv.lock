@@ -540,7 +540,7 @@ wheels = [
 
 [[package]]
 name = "kedi"
-version = "0.2.2"
+version = "0.2.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -560,9 +560,9 @@ dependencies = [
     { name = "tree-sitter-kedi" },
     { name = "tree-sitter-python" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/44/40/a99b2f58b2610da0c4567af3f6ba6a80e2826a8311812ec886c366f749e1/kedi-0.2.2.tar.gz", hash = "sha256:fcad061265c0fe9ef5b915ab780b667626cac2a5cf50e203e0eb23339900a004", size = 1112903, upload-time = "2026-12-08T21:18:55.71Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/03/1e/15bab08610e61502d88a92ee487178d86d154c688d0dc1111992208bab3d/kedi-0.2.3.tar.gz", hash = "sha256:79c4a7d801279eee534adb5a7966455f8ce795f8f13802b790c497991ec48b81", size = 1113723, upload-time = "2026-12-09T11:25:01.523Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/0d/ed5c5cfc698002f89ab6816249805d82ad3c4a08e8ba80ab8d444e7d1209/kedi-0.2.2-py3-none-any.whl", hash = "sha256:64f08399f7a5bf1cb3c7233a4ca572492dc7b432f1a8639b7223e9a7b3717ba1", size = 1359905, upload-time = "2026-12-08T21:18:23.915Z" },
+    { url = "https://files.pythonhosted.org/packages/57/1c/e687b24839b6959171924ef21cd98e1cbf52c597e183be9aef47c68610a9/kedi-0.2.3-py3-none-any.whl", hash = "sha256:5d81bbd9f2a39db55447ce49a07aa237fb0bcc9e65703f18c87bd2555595367f", size = 1360746, upload-time = "2026-12-09T11:24:58.154Z" },
 ]
 
 [[package]]
@@ -582,7 +582,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "kedi", specifier = "==0.2.2" },
+    { name = "kedi", specifier = "==0.2.3" },
     { name = "pyyaml", specifier = ">=6" },
 ]
 

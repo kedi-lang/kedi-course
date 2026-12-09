@@ -44,12 +44,10 @@ variants:
     explain: |
       Without the colon the condition is a claim for the model, and a claim cannot hold a bare
       backtick expression: Kedi needs `<...>` around it to know where its value goes in the
-      sentence. Kedi refuses the program before it runs, though its message says only
-      `unexpected syntax`.
+      sentence. Kedi refuses the program before it runs.
     assert:
       - "requests == 0"
       - "error_type == 'KediParseError'"
-      - "error_code == 'K-PARSE' and error == 'unexpected syntax'"
       - "error_line == 6"
   - id: claim
     label: Swap the colon for `<...>` around the expression

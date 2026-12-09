@@ -71,5 +71,25 @@ variants:
       after the model's only answer, as the editor's warning says, so there is no one to send the
       failure to: a failing call fails the statement and binds nothing.
     assert: ["not ok", "requests == 1", "error_type == 'LookupError'", "error_line == 9", "stdout == 'find ord_1\\n'", "warnings == ['K-DIRECT-TOOL-RESULT']"]
+  - id: wrong-argument
+    label: "The model's first call names its argument `order`, not `order_id`"
+    answers:
+      - {tool: find, args: {order: ord_2}}
+      - {tool: find, args: {order_id: ord_2}}
+      - {status: Order ord_2 was found.}
+    ask:
+      kind: number
+      question: "The *Printed* box shows each run of the body. How many times does the body run?"
+      of: "stdout.count('find ')"
+    explain: |
+      Once. Kedi checks a call's arguments against the tool's parameters before the body
+      runs. The first call does not fit, so no body runs; the model gets a result that says
+      which argument is missing, and its second call is right. A model's call is a request to
+      the program, not a command: it is validated, and a bad one costs a turn and nothing
+      else.
+    assert:
+      - "requests == 3"
+      - "stdout == 'find ord_2\\n'"
+      - "any(m['role'] == 'tool' and 'ToolArgumentError' in m['text'] and 'order_id' in m['text'] for m in messages(1))"
 takeaway: A failure that better arguments can fix goes back to the agent as the call's result. Any other failure, and any failure in direct mode, stops the statement.
 optional: true

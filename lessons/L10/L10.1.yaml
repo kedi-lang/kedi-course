@@ -68,17 +68,33 @@ variants:
       conversation. Each turn of a session carries the earlier ones whatever `> history:` says.
     assert:
       - "len(messages(2)) == 5"
-  - id: capture
-    label: Ask for a field in the first input
+  - id: fourth-turn
+    label: "Give the session one more line: `\"Bye.\"`"
     edits:
-      - find: "  >> Greet the user."
-        replace: "  >> Greet the user as [greeting]."
+      - find: '`["What is Kedi?", "Thanks."]`'
+        replace: '`["What is Kedi?", "Thanks.", "Bye."]`'
+    answers:
+      - {text: "Hello! How can I help?"}
+      - {text: "A language for programs that call models."}
+      - {text: "You are welcome."}
+      - {text: "Goodbye."}
+    ask:
+      kind: choice
+      question: A fourth request goes out. How does it begin?
+      choices:
+        - text: With the new line only. The session keeps the earlier turns on its side.
+          when: "len(messages(3)) == 1"
+        - text: With all of the third request, then the third reply and the new line.
+          when: "continues(3) == 2 and len(messages(3)) == 7"
+        - text: With a summary of the turns so far.
+          when: "len(messages(3)) == 2"
     explain: |
-      Kedi refuses the program before it runs: `Agent input cannot declare output captures`.
-      Session input is what you say to the model, not a template to fill in. Its replies come
-      back as events and in the transcript, so there is no field for an answer to go in.
+      With all of the third request. A session grows the way a tool loop does: each turn sends
+      everything before it and adds to the end, so the fourth request holds seven messages and
+      starts with the whole third one. A long session costs more with every turn, and all but
+      the newest part of each request is a repeat a provider's cache can reuse.
     assert:
-      - "requests == 0"
-      - "error_type == 'KediParseError'"
-      - "error == 'Agent input cannot declare output captures'"
+      - "requests == 4"
+      - "len(messages(3)) == 7"
+      - "continues(3) == 2 and continues(2) == 1"
 takeaway: Every turn of a session carries the turns before it, whatever `> history:` says or which mode the profile runs in.

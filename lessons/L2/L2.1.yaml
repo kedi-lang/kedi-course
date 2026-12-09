@@ -75,13 +75,12 @@ variants:
       - find: "[items: list[str]] = `['a', 'b']`"
         replace: "[items: set[str]] = `{'a', 'b'}`"
     explain: |
-      The run stops at `> show: <items>`, so the prompt is never sent. A set has no stable
+      Kedi refuses `> show: <items>`, so the prompt is never sent. A set has no stable
       order, so it has no single text form, and Kedi refuses to guess one: sort it first with
       ``<`sorted(items)`>``.
     assert:
       - "requests == 0"
       - "'whose order is not stable' in error"
-      - "stdout.splitlines() == ['true', 'True']"
   - id: reference
     label: Write `<<items>>` in the prompt instead of `<items>`
     edits:

@@ -15,7 +15,7 @@ intro: |
 
   Text never becomes a value on its own. The labs show where each form lands in the request,
   and what happens when text ends up where a value belongs.
-labs: [L2.1, L2.2, L2.3, L2.4]
+labs: [L2.1, L2.2, L2.5, L2.3, L2.4, L2.6]
 reverse:
   lab: L2.2
   target: spec-text
@@ -24,7 +24,8 @@ reverse:
 outro: |
   `<x>` writes one fixed text form per type, and it is the same text whether `> show:`
   prints it or a prompt sends it. `<<x>>` attaches the content once per prompt, under the
-  name of the first binding that holds it, never the file name. A value comes only from single-backtick Python
+  name of the first binding that holds it, never the file name. In a conversation a later
+  reference to a value the replayed turns already hold writes only its ID. A value comes only from single-backtick Python
   standing alone, and when Kedi can see from the source that text would land where a value
   belongs, it refuses the program before the first request.
 

@@ -33,9 +33,8 @@ predict:
     Two requests, and the body never ran. A tool that declares no risk counts as `mutating`, and
     with no policy Kedi denies mutating calls. The denial goes back to the model as the call's
     result, starting `Tool 'save_note' was denied: no approval policy configured`, so the model
-    can report it. The rest of the message names the two ways out: mark a tool that only reads
-    with `__kedi_tool_risk__ = "read_only"`, or set `> approval:`. This page runs the program
-    without a terminal. When you run it with `kedi FILE` in a terminal, Kedi asks you instead:
+    can report it. There are two ways out: declare the risk of a tool that only reads, or set
+    `> approval:`. This page runs the program without a terminal. When you run it with `kedi FILE` in a terminal, Kedi asks you instead:
     Allow once, Deny, or Allow always for this run.
 assert:
   - "ok"
@@ -44,7 +43,7 @@ assert:
   - "tool_text(0, 'save_note') == 'Save a short note.'"
   - "'reason' not in tool_schema(0, 'save_note')['properties']"
   - "any(m['role'] == 'tool' and m['text'].startswith(\"Tool 'save_note' was denied: no approval policy configured\") for m in messages(1))"
-  - "any(m['role'] == 'tool' and '__kedi_tool_risk__' in m['text'] and '> approval:' in m['text'] for m in messages(1))"
+  - "any(m['role'] == 'tool' and '> approval:' in m['text'] for m in messages(1))"
 variants:
   - id: direct
     label: "Run it in direct mode (`> adapter: pydantic`)"
@@ -88,19 +87,19 @@ variants:
       - "stdout == ''"
       - "any(m['role'] == 'tool' and m['text'] == \"Tool 'save_note' was denied: static deny policy\" for m in messages(1))"
   - id: read-only
-    label: 'Mark it read-only: `save_note.__kedi_tool_risk__ = "read_only"`'
+    label: 'Mark it read-only: `@kedi.tool(risk="read_only")`'
     edits:
-      - find: "    return \"saved\"\n"
-        replace: "    return \"saved\"\nsave_note.__kedi_tool_risk__ = \"read_only\"\n"
+      - find: "def save_note(text: str) -> str:"
+        replace: "import kedi\n\n@kedi.tool(risk=\"read_only\")\ndef save_note(text: str) -> str:"
     answers:
       - {tool: save_note, args: {text: hello}}
       - {status: The note is saved.}
     explain: |
-      The body runs with no policy at all. This is the line the denial suggested
-      (`@kedi.tool(risk="read_only")` sets the same attribute; a procedure writes `risk: read_only`
-      in its `> tool:` block, as in lab L6.1). Without a policy Kedi allows read-only tools and
-      denies the rest, so the risk a tool declares decides. Here the declaration is false and lets
-      a write through: declare `read_only` only for a tool that only reads.
+      The body runs with no policy at all. A Python function declares its risk with
+      `@kedi.tool(risk=...)`; a procedure writes `risk: read_only` in its `> tool:` block, as in
+      lab L6.1. Without a policy Kedi allows read-only tools and denies the rest, so the risk a
+      tool declares decides. Here the declaration is false and lets a write through: declare
+      `read_only` only for a tool that only reads.
     assert:
       - "stdout == 'saved: hello\\n'"
       - "any(m['role'] == 'tool' and m['text'] == 'saved' for m in messages(1))"
@@ -113,7 +112,7 @@ variants:
       - {tool: save_note, args: {text: hello, reason: The user asked for this note.}}
       - {status: "The note was not saved: the tool was denied."}
     explain: |
-      `save_note` gains an optional `reason` argument (open it under *Tools the model may call*),
+      `save_note` gains an optional `reason` argument (open it under *Tools offered*),
       and the scripted model fills it in. The reason is for whoever approves the call: Kedi hands
       it to the approval, never to the tool's body. With no policy the call is still denied. Only
       tools that may need approval get a `reason`; a read-only tool keeps its arguments as they

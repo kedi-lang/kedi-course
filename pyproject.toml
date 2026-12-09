@@ -6,7 +6,7 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
-    "kedi==0.2.2",
+    "kedi==0.2.3",
     "pyyaml>=6",
 ]
 

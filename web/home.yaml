@@ -1,0 +1,41 @@
+# The home page. The build fills in the lessons, the counts and the Kedi version, runs nothing
+# new, and fails if a lab named here does not exist. Text is inline markdown.
+title: Learn Kedi by changing one thing
+links:                           # the header's way out to the rest of Kedi
+  - {text: Kedi, href: "https://kedi-lang.org"}
+  - {text: Docs, href: "https://docs.kedi-lang.org/"}
+  - {text: GitHub, href: "https://github.com/kedi-lang/kedi"}
+lede: Every lab is a few lines of Kedi and the exact request they send to a model. Predict what happens, look, then change one thing and predict again.
+sample: L1.1                     # the lab that runs on the page itself
+questions:
+  title: What you will be able to say about any run
+  text: "Kedi sends the requests an agent framework sends. Reading them here is reading how agents work: what is sent again on every turn, what a provider can reuse, what a model is never shown."
+  items:                         # each links to the lab that teaches it
+    - {text: "Who wrote each part of a request?", lab: L5.1}
+    - {text: "How large is it, and what did each feature add?", lab: L6.5}
+    - {text: "How much of it repeats the request before?", lab: L5.4}
+    - {text: "Who ran the tool, and what came back?", lab: L6.1}
+    - {text: "What cost one more request?", lab: L3.1}
+    - {text: "What ended the run?", lab: L8.1}
+    - {text: "What did the model never see?", lab: L7.1}
+    - {text: "Which requests went out together?", lab: L4.4}
+    - {text: "What does a failure midway change?", lab: L8.5}
+needs:
+  title: What you need
+  text: "Who it is for: people who write programs that call models, or are about to."
+  items:
+    - title: You can read code
+      text: The programs are a few lines each. You do not need to know Kedi; lesson 1 starts from one sentence with two blanks in it.
+    - title: No key, no cost
+      text: Every result was computed ahead of time by Kedi itself, with a scripted model in place of a real one. The page fetches nothing.
+    - title: Your own programs, when you want
+      text: Install the course and run `kedi-course run FILE` to see the same view of any Kedi file.
+lessons:
+  title: The lessons
+  text: In order. Each builds on the request you learned to read in the one before.
+real:
+  title: What is real here
+  text:
+    - "The requests on these pages are the ones Kedi {kedi} builds: the build runs every program and writes down what it sent. The model's answers are scripted, so each lab can show the case it is about. No real model was called, and nothing here measures how good a model is."
+    - To see the same view of a program of your own, run `kedi-course run FILE`.
+    - The predict-then-reveal cards and the change-one-thing method follow Pydantic's AI harness engineering course. The code, the labs and the words are ours.

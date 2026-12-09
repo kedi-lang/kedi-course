@@ -80,7 +80,7 @@ def test_a_lab_derives_its_answers_from_the_run(tmp_path) -> None:
     assert lab["prediction"]["answer"] == 0
     retry, other = lab["variants"]
     assert retry["guess"] == "different" and len(retry["facts"]["requests"]) == 2
-    assert retry["diff"]["spot"] == 1  # the model line its edit anchors on, counted from 0
+    assert retry["diff"]["marks"] == ["same", "same", "added", "same", "same"]
 
 
 @pytest.mark.parametrize(

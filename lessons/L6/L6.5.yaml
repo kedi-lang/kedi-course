@@ -1,0 +1,147 @@
+id: L6.5
+title: Every turn sends it all again
+intro: |
+  An agent's loop is short to describe: the model answers; if the answer asks for a tool, Kedi
+  runs it, adds the result to the conversation and asks again; when the answer asks for
+  nothing more, the loop ends. Here the scripted model looks up Paris, then Rome, one call per
+  answer, then gives its comparison. The model keeps nothing between requests, so watch what
+  each request has to carry.
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  @lookup(city: str) -> str:
+    > tool:
+      risk: read_only
+      description: Look up facts about a city.
+    = facts about <city>
+  > use: lookup
+  [answer] << Compare Paris and Rome.
+  = <answer>
+answers:
+  - {tool: lookup, args: {city: Paris}}
+  - {tool: lookup, args: {city: Rome}}
+  - {text: Both are capitals.}
+predict:
+  kind: choice
+  question: The third request brings the model Rome's facts. What else is in it?
+  choices:
+    - text: Nothing else. The model already has the question and Paris's facts from before.
+      when: "len(messages(2)) == 1"
+      why: A model keeps nothing between requests. What it is to know, it is sent.
+    - text: The question and both calls with their results, but not the instructions or the tools, which went out with request 1.
+      when: "len(messages(2)) == 5 and size(2, 'tools') == 0"
+    - text: "All of request 2, down to the instructions and every tool, and then Rome's call and its result."
+      when: "continues(2) == 1 and size(2, 'tools') == size(0, 'tools')"
+  explain: |
+    All of it. Request 3 is request 2 plus two messages, and request 2 is request 1 plus two
+    messages: instructions, five tool definitions, the question, then each call and its result
+    in order. Three requests carry 16,561 characters to bring back three short answers, and
+    11,008 of those are a repeat of the request before. That repeat is why an agent's cost
+    grows with every turn, and it is also exactly what a provider's cache can reuse: each
+    request starts with the whole of the one before it.
+assert:
+  - "requests == 3"
+  - "[size(i) for i in range(3)] == [5487, 5521, 5553]"
+  - "sent == 16561"
+  - "continues(1) == 0 and continues(2) == 1"
+  - "kept(1) + kept(2) == 11008"
+  - "[m['role'] for m in messages(2)] == ['user', 'tool call', 'tool', 'tool call', 'tool']"
+  - "tool_text(0, 'lookup') == 'Look up facts about a city.'"
+variants:
+  - id: together
+    label: The model asks for both lookups in one answer
+    answers:
+      - calls:
+          - {tool: lookup, args: {city: Paris}}
+          - {tool: lookup, args: {city: Rome}}
+      - {text: Both are capitals.}
+    ask:
+      kind: number
+      question: How many requests does the run send now?
+      of: requests
+    explain: |
+      Two. A model may ask for several calls in one answer; Kedi runs them all, and the next
+      request carries both results. The loop has one turn fewer, so the conversation is sent
+      twice, not three times: 11,040 characters in place of 16,561. Calls that do not depend on
+      each other are cheaper asked for together.
+    assert:
+      - "requests == 2"
+      - "sent == 11040"
+      - "[m['role'] for m in messages(1)] == ['user', 'tool call', 'tool call', 'tool', 'tool']"
+  - id: no-artifacts
+    label: Turn artifacts off
+    edits:
+      - find: "> use: lookup\n"
+        replace: "> artifacts:\n    enabled: false\n> use: lookup\n"
+    ask:
+      kind: choice
+      question: Which requests get smaller?
+      choices:
+        - text: None. Artifacts only matter when a result is large.
+          when: "size(0) == was['size'](0)"
+        - text: Only the first. The artifact contract is sent once, at the start of the run.
+          when: "size(0) < was['size'](0) and size(2) == was['size'](2)"
+        - text: All three. Each one carried the contract again.
+          when: "all(size(i) < was['size'](i) for i in range(3))"
+    explain: |
+      All three. Kedi attaches the artifact contract (its instructions and four tools, 4,918
+      characters) to every request of an agent that has it on, whether or not a result is ever
+      large, so that the head of the request never changes. It was most of each request here:
+      without it the run sends 1,807 characters, not 16,561. Whatever sits in the instructions
+      or the tools is paid for on every turn of the loop. A profile that never handles large
+      results can drop the contract; lab L6.6 shows what it is for.
+    assert:
+      - "requests == 3"
+      - "sent == 1807"
+      - "tools(0) == ['lookup']"
+      - "continues(2) == 1"
+  - id: three
+    label: The model looks up Madrid as well, one call per answer
+    answers:
+      - {tool: lookup, args: {city: Paris}}
+      - {tool: lookup, args: {city: Rome}}
+      - {tool: lookup, args: {city: Madrid}}
+      - {text: All three are capitals.}
+    ask:
+      kind: choice
+      question: Four requests go out. Which is the largest?
+      choices:
+        - text: The first. It carries the instructions and the tools.
+          when: "size(0) == max(size(i) for i in range(requests))"
+        - text: The last. Each request holds everything the one before it held.
+          when: "size(requests - 1) == max(size(i) for i in range(requests)) and size(0) < size(requests - 1)"
+        - text: They are all the same size.
+          when: "len(set(size(i) for i in range(requests))) == 1"
+    explain: |
+      The last. One more call is one more turn, and the fourth request holds the three before
+      it and the new result. The run now sends 22,150 characters. A loop of *n* calls sends the
+      start of the conversation *n* + 1 times, so long agent runs are dominated by text the
+      model has already been sent.
+    assert:
+      - "requests == 4"
+      - "sent == 22150"
+      - "continues(3) == 2"
+  - id: follow-up
+    label: Ask a follow-up in the same conversation
+    edits:
+      - find: "[answer] << Compare Paris and Rome.\n= <answer>"
+        replace: "> history: enabled\n[answer] << Compare Paris and Rome.\n[older] << Which of the two is older?\n= <older>"
+    answers:
+      - {tool: lookup, args: {city: Paris}}
+      - {tool: lookup, args: {city: Rome}}
+      - {text: Both are capitals.}
+      - {text: Rome.}
+    ask:
+      kind: number
+      question: The follow-up is the fourth request. How many messages does it hold?
+      of: "len(messages(3))"
+    explain: |
+      Seven: the first question, both calls and both results, the model's answer, and the new
+      question. History keeps the whole first turn, tool calls and results included, so the
+      model can answer from facts it looked up earlier, and every later ask carries them.
+      The fourth request starts with all of the third, as inside the loop.
+    assert:
+      - "requests == 4"
+      - "[m['role'] for m in messages(3)] == ['user', 'tool call', 'tool', 'tool call', 'tool', 'model', 'user']"
+      - "continues(3) == 2"
+takeaway: An agent's loop sends the whole conversation again on every turn, instructions and tool definitions included. Each call adds a turn unless the model asks for several at once, and each request starts with the one before it, which is what a provider's cache reuses.

@@ -1,0 +1,123 @@
+id: L6.7
+title: Calls written as code
+optional: true
+intro: |
+  In lab L6.5 two lookups took three requests, and both results travelled through the
+  conversation. `> codemode:` gives the model another way to call tools: it writes a short
+  Python cell, Kedi runs the cell in a sandbox, and the tools are functions inside it.
+  `preload_tools` makes `lookup` callable from the first request on. The scripted model writes
+  one cell that looks up both cities and ends with the list of the two results.
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  @lookup(city: str) -> str:
+    > tool:
+      risk: read_only
+      description: Look up facts about a city.
+    = facts about <city>
+  > use: lookup
+  > codemode:
+      preload_tools:
+          lookup
+  [answer] << Compare Paris and Rome.
+  = <answer>
+answers:
+  - tool: execute_code
+    args:
+      code: "paris = await lookup(city='Paris')\nrome = await lookup(city='Rome')\n[paris, rome]"
+  - {text: Both are capitals.}
+predict:
+  kind: choice
+  question: Which tools does the first request offer the model?
+  choices:
+    - text: "`lookup` and the four artifact tools, as in lab L6.5, plus a tool that runs code."
+      when: "'lookup' in tools(0) and 'execute_code' in tools(0)"
+    - text: "Three tools for finding, describing and running code. `lookup` is not among them."
+      when: "tools(0) == ['search_tools', 'get_tool_schema', 'execute_code']"
+    - text: "Only `execute_code`."
+      when: "tools(0) == ['execute_code']"
+  explain: |
+    Three: `search_tools`, `get_tool_schema` and `execute_code`. In code mode the program's
+    tools leave the request and wait in a catalog; the model sees a tool's definition only
+    when it asks for it (here Kedi preloaded `lookup`, so the model could call it at once).
+    However many tools a program offers, the request carries these three, 1,716 characters in
+    place of the 4,054 of lab L6.5. And two lookups took one turn: the cell ran both, and
+    request 2 carries only what the cell's last line returned.
+assert:
+  - "requests == 2"
+  - "tools(0) == ['search_tools', 'get_tool_schema', 'execute_code']"
+  - "size(0, 'tools') == 1716"
+  - "[m['text'] for m in messages(1) if m['role'] == 'tool'] == ['[\"facts about Paris\",\"facts about Rome\"]']"
+variants:
+  - id: no-codemode
+    label: "Remove the `> codemode:` block"
+    edits:
+      - find: "> codemode:\n    preload_tools:\n        lookup\n"
+        replace: ""
+    answers:
+      - {tool: lookup, args: {city: Paris}}
+      - {tool: lookup, args: {city: Rome}}
+      - {text: Both are capitals.}
+    ask:
+      kind: number
+      question: The model goes back to one lookup per answer. How many requests does the run send?
+      of: requests
+    explain: |
+      Three, as in lab L6.5: each call ends a turn, and each result comes back in a request of
+      its own. Code mode pays when a task takes many calls, or when the calls feed each other:
+      the steps between them happen in the sandbox, not in the conversation.
+    assert:
+      - "requests == 3"
+      - "'lookup' in tools(0)"
+  - id: no-preload
+    label: "Drop `preload_tools`: `> codemode: enabled`"
+    edits:
+      - find: "> codemode:\n    preload_tools:\n        lookup\n"
+        replace: "> codemode: enabled\n"
+    answers:
+      - {tool: get_tool_schema, args: {tool_names: [lookup]}}
+      - tool: execute_code
+        args:
+          code: "paris = await lookup(city='Paris')\nrome = await lookup(city='Rome')\n[paris, rome]"
+      - {text: Both are capitals.}
+    ask:
+      kind: choice
+      question: The model's first answer now asks for the definition of `lookup`. Why must it?
+      choices:
+        - text: It need not. The definition is in the request, as for any tool.
+          when: "'lookup' in tools(0)"
+        - text: "A cell may call only tools whose definition the model has asked for, and nothing has loaded `lookup` yet."
+          when: "'lookup' not in tools(0) and requests == 3"
+    explain: |
+      Three requests. Without `preload_tools` the model starts with the catalog only: it asks
+      `get_tool_schema` for `lookup`, reads the definition in the next request, and then writes
+      its cell. A definition is loaded when it is needed and costs a turn once; preloading
+      suits the few tools every run uses, and the catalog the many that most runs never touch.
+    assert:
+      - "requests == 3"
+      - "any(m['role'] == 'tool' and m['name'] == 'get_tool_schema' and 'Look up facts about a city.' in m['text'] for m in messages(1))"
+      - "[m['text'] for m in messages(2) if m['role'] == 'tool' and m['name'] == 'execute_code'] == ['[\"facts about Paris\",\"facts about Rome\"]']"
+  - id: filter
+    label: "The model's cell returns only how long the two results are"
+    answers:
+      - tool: execute_code
+        args:
+          code: "paris = await lookup(city='Paris')\nrome = await lookup(city='Rome')\nlen(paris) + len(rome)"
+      - {text: 33 characters of facts.}
+    ask:
+      kind: choice
+      question: "Does the model ever receive the text `facts about Paris`?"
+      choices:
+        - text: "Yes. Every tool result goes back to the model, whoever made the call."
+          when: "any('facts about Paris' in m['text'] for i in range(requests) for m in messages(i) if m['role'] == 'tool')"
+        - text: "No. The cell read both results, and only its last line, `33`, goes back."
+          when: "not any('facts about Paris' in m['text'] for i in range(requests) for m in messages(i) if m['role'] == 'tool')"
+    explain: |
+      No. Both results stayed in the sandbox; the conversation holds the cell and the number
+      `33`. A model that needs a count, a filter or a join over large results can write that
+      as code and never have the results sent to it. It is the same idea as an artifact, from
+      the other side: keep the data where the program is, and send the model what it asked.
+    assert:
+      - "requests == 2"
+      - "[m['text'] for m in messages(1) if m['role'] == 'tool'] == ['33']"
+takeaway: In code mode the model calls tools from a cell of code that Kedi runs. Many calls fit in one turn, their results stay out of the conversation unless the cell returns them, and the request carries three tools however many the program offers.

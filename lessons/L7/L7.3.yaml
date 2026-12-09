@@ -1,0 +1,102 @@
+id: L7.3
+title: When a delegation is refused
+intro: |
+  The coordinator may delegate to one child, and `> max_agents: 1` lets it start a child once.
+  The scripted model delegates, reads the result, and then delegates a second time before it
+  answers.
+base: |
+  > profile: researcher:
+      > agent: pydantic
+      > model: openai/gpt-6-luna
+  > profile: coordinator:
+      > agent: pydantic
+      > model: openai/gpt-6-luna
+      > subagent: researcher
+      > max_agents: 1
+  > use: coordinator
+  [answer] << Is the export endpoint change ready to merge?
+  = <answer>
+answers:
+  - {tool: delegate_task, args: {subagent: researcher, task: Check whether the change has integration tests.}}
+  - {text: It has unit tests only.}
+  - {tool: delegate_task, args: {subagent: researcher, task: Check the documentation too.}}
+  - {text: "Not yet: it has no integration tests."}
+predict:
+  kind: choice
+  question: What happens to the second delegation?
+  choices:
+    - text: It runs. The limit is a hint to the model, not a rule.
+      when: "requests == 5"
+    - text: The run stops with an error.
+      when: "not ok"
+    - text: Kedi refuses it, tells the model why, and the run goes on.
+      when: "ok and requests == 4 and any(m['role'] == 'tool' and 'limit 1 reached' in m['text'] for m in messages(3))"
+  explain: |
+    Kedi refuses it and tells the model: the second `delegate_task` call gets
+    `Subagent invocation limit 1 reached for profile 'coordinator'` as its result, no child
+    starts, and the model answers from what it has. Four requests: the coordinator's three
+    turns and the one child. A limit the program sets is enforced by the program, and the
+    model learns of it the way it learns anything, from a message.
+assert:
+  - "ok and requests == 4"
+  - "any(m['role'] == 'tool' and m['text'] == '{\"error\":\"Subagent invocation limit 1 reached for profile \\'coordinator\\'\"}' for m in messages(3))"
+variants:
+  - id: two
+    label: "Allow two: `> max_agents: 2`"
+    edits:
+      - find: "> max_agents: 1"
+        replace: "> max_agents: 2"
+    answers:
+      - {tool: delegate_task, args: {subagent: researcher, task: Check whether the change has integration tests.}}
+      - {text: It has unit tests only.}
+      - {tool: delegate_task, args: {subagent: researcher, task: Check the documentation too.}}
+      - {text: The documentation is complete.}
+      - {text: "Not yet: it has no integration tests."}
+    ask:
+      kind: number
+      question: How many requests does the run send now?
+      of: requests
+    explain: |
+      Five: the second child runs, in a fresh conversation of its own. It knows nothing of the
+      first child's work, since each delegation starts from the task text alone. The second
+      child's request begins exactly like the first one's, up to the task.
+    assert:
+      - "requests == 5"
+      - "len(messages(3)) == 1"
+      - "stops(3) == 'messages' and kept(3) == size(1) - size(1, 'messages')"
+  - id: unknown
+    label: "The model's first call names a child that does not exist, `reviewer`"
+    answers:
+      - {tool: delegate_task, args: {subagent: reviewer, task: Check the change.}}
+      - {text: "Not yet: it has no integration tests."}
+    ask:
+      kind: choice
+      question: What does the model get back?
+      choices:
+        - text: "An error that lists the children it may name."
+          when: "ok and any(m['role'] == 'tool' and \"is not one of ['researcher']\" in m['text'] for m in messages(1))"
+        - text: Nothing. The run fails, since no such profile exists.
+          when: "not ok"
+        - text: "The result of `researcher`: Kedi picks the closest name."
+          when: "requests > 2"
+    explain: |
+      An error naming its options: `'reviewer' is not one of ['researcher']`. No child starts
+      and no invocation is spent. Every failure of a delegation comes back to the calling
+      model as the call's result, so the model can correct itself or go on without it.
+    assert:
+      - "ok and requests == 2"
+  - id: no-second
+    label: The model answers after the first delegation
+    answers:
+      - {tool: delegate_task, args: {subagent: researcher, task: Check whether the change has integration tests.}}
+      - {text: It has unit tests only.}
+      - {text: "Not yet: it has no integration tests."}
+    ask:
+      kind: number
+      question: How many requests does the run send?
+      of: requests
+    explain: |
+      Three, as in lab L7.2. The limit costs nothing until the model runs into it.
+    assert:
+      - "requests == 3"
+takeaway: A delegation is a tool call, and its refusals come back as the call's result. Limits such as `> max_agents:` are enforced by Kedi, and the model reads about them in the conversation.
