@@ -28,6 +28,8 @@ def _panel(facts: dict) -> str:
             lines.append(f"  output schema: {json.dumps(request['schema'])}")
         if request["answer_schema"] is not None:
             lines.append(f"  the answer as sent: {json.dumps(request['answer_schema'])}")
+        if request["answer"] is not None:
+            lines.append(f"  its answer (scripted): {json.dumps(request['answer'])}")
     outcome = facts["outcome"]
     if not facts["requests"]:
         lines.append("── Nothing was sent to a model.")
@@ -77,8 +79,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"lab error: {exc}", file=sys.stderr)
             return 2
         for lab in lesson["labs"]:
-            guesses = ", ".join(f"{v['id']}={v['guess']}" for v in lab["variants"])
-            print(f"{lab['id']}: prediction answer {lab['prediction']['answer']!r}; variants {guesses}")
+            guesses = ", ".join(
+                f"{v['id']}={'/'.join([v['guess'], *v['also']])}"
+                + (f" [warns {','.join(w['code'] for w in v['facts']['warnings'])}]" if v["facts"]["warnings"] else "")
+                for v in lab["variants"]
+            )
+            warns = ",".join(w["code"] for w in lab["facts"]["warnings"])
+            print(f"{lab['id']}: prediction answer {lab['prediction']['answer']!r}"
+                  f"{f' [base warns {warns}]' if warns else ''}; variants {guesses}")
         print(f"{lesson['id']} builds: {len(lesson['labs'])} labs")
         return 0
     answers = json.loads(args.answers) if args.answers else None

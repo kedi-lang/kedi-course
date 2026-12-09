@@ -23,8 +23,7 @@ predict:
     Four: three on the primary, then one on the fallback, which answers `Ankara`. A 503 often
     passes in a moment, so Kedi first repeats the request on the same model, two more times by
     default (`request_retries`), and only then moves down the fallback list. Every attempt
-    sends the same request: Kedi does not restart the template to change models. Only failures
-    worth repeating move on; an authentication error (401) ends the run at once.
+    sends the same request: Kedi does not restart the template to change models.
 assert:
   - "requests == 4"
   - "models == ['openai/gpt-6-luna'] * 3 + ['openai/gpt-6.1-sol']"
@@ -43,7 +42,7 @@ variants:
     explain: |
       Two requests: one on the primary, then straight to the fallback. `request_retries` is how
       many more times Kedi repeats a failed request on the same model; at 0 the first failure
-      moves on. Retries suit a model that hiccups; a fallback suits one that is down.
+      moves on. Repeating suits a model that hiccups; a fallback suits one that is down.
     assert:
       - "requests == 2"
       - "models == ['openai/gpt-6-luna', 'openai/gpt-6.1-sol']"
@@ -54,9 +53,9 @@ variants:
       - find: "> fallback: openai/gpt-6.1-sol\n"
         replace: ""
     explain: |
-      Three requests, all on the primary, and then the 503 becomes the program's error, at the
-      template on line 3. Repeating a request helps a model that recovers; a model that stays
-      down needs somewhere else to send it.
+      Three requests, all on the primary, and then the 503 from `openai/gpt-6-luna` becomes the
+      program's error, at the template on line 3. Repeating a request helps a model that
+      recovers; a model that stays down needs somewhere else to send it.
     assert:
       - "requests == 3"
       - "models == ['openai/gpt-6-luna'] * 3"
@@ -87,6 +86,22 @@ variants:
     assert:
       - "requests == 4"
       - "value == \"'Ankara'\""
+  - id: unauthorized
+    label: The primary answers HTTP 401 (bad credentials), not 503
+    answers:
+      - {fail: 401}
+      - {capital: Ankara}
+    explain: |
+      One request, and the run ends with the primary's 401 at the template, though the fallback
+      was ready to answer. Kedi repeats a request and moves to a fallback only for failures that
+      may pass: HTTP 408, 429, 5xx and lost connections. A 401 says the credentials are wrong,
+      and asking again cannot fix that.
+    assert:
+      - "requests == 1"
+      - "models == ['openai/gpt-6-luna']"
+      - "not ok"
+      - "error_line == 4"
 takeaway: |
-  A failed request is repeated on the same model first, then handed to the fallback. Each
-  attempt is a request, and each one counts against the budget.
+  A request that fails for a reason that may pass, such as a 503, is repeated on the same model
+  first, then handed to the fallback; a 401 ends the run. Each attempt is a request, and each
+  one counts against the budget.

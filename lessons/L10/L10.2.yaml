@@ -101,9 +101,10 @@ variants:
         replace: "  >> My name is Ada. Here is what you said before: <<reply>>."
     explain: |
       The other direction works the same way. A reference in session input attaches the value to
-      the turn, as it does in a prompt: the session's request now starts with
-      `<document id="reply" ...>` holding `Welcome.`, and the sentence only names it. An image
-      would go the same way, as multimodal input. The program's question is unchanged.
+      the turn, as it does in a prompt: the session's request now starts with an
+      `<attachments>` block whose `<document id="reply" type="text/plain">` holds `Welcome.`, and
+      the sentence only names it. An image would go the same way, as multimodal input. The
+      program's question is unchanged.
     assert:
       - "user(1).startswith('<attachments>')"
       - "'<document id=\"reply\"' in user(1)"

@@ -1,7 +1,7 @@
 id: L2
 number: 2
 title: Text versus values
-summary: '`<x>` writes text, `<<x>>` attaches a value, and single backticks keep one. See which reaches the model, and why Kedi never converts between them for you.'
+summary: '`<x>` writes text, `<<x>>` attaches a value, and single-backtick Python standing alone keeps one. See which reaches the model, and why Kedi never converts between them for you.'
 intro: |
   A Kedi program holds two kinds of things: Python values (a number, a list, an image) and
   the text of the prompts it sends. Kedi keeps a strict line between them, and three forms
@@ -9,22 +9,24 @@ intro: |
 
   - `<x>` writes the *text form* of `x` into the prompt.
   - `<<x>>` attaches `x` to the request and writes only its ID.
-  - A single-backtick `` `x` `` keeps `x` as a Python value.
+  - Single-backtick Python keeps a Python value when it stands alone, as the whole right side
+    of a binding (`` [v: list[str]] = `items` ``) or as a procedure argument. Mixed into text,
+    as in a prompt, it writes the text form, like ``<`items`>``.
 
   Text never becomes a value on its own. The labs show where each form lands in the request,
-  and what Kedi refuses before anything is sent.
+  and what happens when text ends up where a value belongs.
 labs: [L2.1, L2.2, L2.3, L2.4]
 reverse:
   lab: L2.2
   target: spec-text
-  question: This program sent the request on the right. Which one change to the base program did that?
+  question: This program sent the request shown here. Which one change to the base program did that?
   explain: Only the image is attached, and the spec's words sit inside the sentence. That is `<spec>`, a substitution, where the base had the reference `<<spec>>`.
 outro: |
   `<x>` writes one fixed text form per type, and it is the same text whether `> show:`
-  prints it or a prompt sends it. `<<x>>` attaches the content once per prompt under the
-  binding's name, never the file name. A value comes only from single-backtick Python, and
-  when Kedi can see from the source that text would land where a value belongs, it refuses
-  the program before the first request.
+  prints it or a prompt sends it. `<<x>>` attaches the content once per prompt, under the
+  name of the first binding that holds it, never the file name. A value comes only from single-backtick Python
+  standing alone, and when Kedi can see from the source that text would land where a value
+  belongs, it refuses the program before the first request.
 
   The model's answer crosses the same line in the other direction: it arrives as text and has
   to become a value of your type. Next: what Kedi does when the answer does not fit.

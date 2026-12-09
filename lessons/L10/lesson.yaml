@@ -1,7 +1,7 @@
 id: L10
 number: 10
 title: Sessions
-summary: A session is an exchange that stays open until the program closes it. See what each turn carries, and why the session's conversation and the program's never mix.
+summary: A session is an exchange that stays open until the program closes it. See what each turn carries, and what the program's own calls can see of it.
 intro: |
   Every call so far sent one prompt and got one answer. A session stays open: it takes input as
   it goes and says things back, until the program closes it. Four statements run it:
@@ -18,7 +18,7 @@ labs: [L10.1, L10.2]
 reverse:
   lab: L10.2
   target: no-history
-  question: This program sent the requests on the right. Which one change to the base program did that?
+  question: This program sent the requests shown here. Which one change to the base program did that?
   explain: "The last request carries only its own question, so the program's calls no longer share a conversation. That is the base without `> history: enabled`; the session's turn was never in it either way."
 outro: |
   A text session runs each turn as an ordinary call with its profile, in a conversation that

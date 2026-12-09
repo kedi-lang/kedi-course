@@ -1,0 +1,91 @@
+id: L9.3
+title: When a stream breaks
+parallel: true
+intro: |
+  This program streams a story and names a fallback, as in L8.3. The scripted luna fails every
+  request with HTTP 503, but this time it sends `The ` before it fails; sol answers normally.
+  The lab runs the program as `kedi FILE` does, with `> show:` reading the stream while the
+  request is still running.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > fallback: openai/gpt-6.1-sol
+  [story: Stream[str]] << Write a very short story about a cat.
+  > show: `story`
+  = <story>
+answers:
+  - {fail: 503, after: "The "}
+  - {fail: 503}
+  - {fail: 503}
+  - {text: "A cat found a sunny spot."}
+predict:
+  kind: choice
+  question: "When luna fails, it has already sent `The `. What happens next?"
+  choices:
+    - text: Kedi repeats the request on luna twice, then sends it to sol, and `> show:` prints sol's story.
+      when: "'openai/gpt-6.1-sol' in models"
+    - text: Kedi repeats the request on luna twice, and then the run fails with the 503.
+      when: "requests == 3 and not ok"
+    - text: Nothing more is sent. The stream ends after `The `, and the run fails with the 503.
+      when: "requests == 1 and not ok"
+  explain: |
+    Nothing more is sent. `> show:` has printed `The `, ends its line, and the program fails with
+    `StreamInterrupted`: the stream failed after its first chunk. Repeating the request, on luna
+    or on sol, would start the story over, and a reader has already seen `The `. Kedi does not
+    take back a chunk, so once one has arrived, a failed request is not repeated or sent to a
+    fallback.
+assert:
+  - "requests == 1"
+  - "models == ['openai/gpt-6-luna']"
+  - "stdout == 'The \\n'"
+  - "error_type == 'StreamInterrupted'"
+  - "error_line == 4"
+  - "error.startswith('The stream failed after its first chunk')"
+variants:
+  - id: before
+    label: The 503 comes before luna sends any text
+    answers:
+      - {fail: 503}
+      - {fail: 503}
+      - {fail: 503}
+      - {text: "A cat found a sunny spot."}
+    explain: |
+      Four requests, as in L8.3: three on luna, then one on sol, and `> show:` prints sol's story
+      from its first word. Until a chunk arrives, nobody has seen anything, so the request can
+      still be repeated and handed to the fallback.
+    assert:
+      - "requests == 4"
+      - "models.count('openai/gpt-6-luna') == 3"
+      - "models.count('openai/gpt-6.1-sol') == 1"
+      - "stdout == 'A cat found a sunny spot.\\n'"
+      - "value == \"'A cat found a sunny spot.'\""
+  - id: no-show
+    label: "Remove `> show:`"
+    edits:
+      - find: "> show: `story`\n"
+        replace: ""
+    explain: |
+      Nothing is printed now, but it is still one request and the same error. Kedi does not
+      check whether a reader printed the chunk. Once it has arrived, a reader could have, so the
+      request is not repeated.
+    assert:
+      - "requests == 1"
+      - "stdout == ''"
+      - "error_type == 'StreamInterrupted'"
+  - id: plain
+    label: "Drop `Stream` from the capture"
+    edits:
+      - find: "[story: Stream[str]] <<"
+        replace: "[story] <<"
+    explain: |
+      Four requests, and sol's story. A plain capture does not stream: nothing reaches the
+      program until the request has ended, so luna's 503 is an ordinary failed request. Kedi
+      repeats it twice on luna and then sends it to sol, as in L8.3.
+    assert:
+      - "requests == 4"
+      - "models.count('openai/gpt-6.1-sol') == 1"
+      - "stdout == 'A cat found a sunny spot.\\n'"
+takeaway: |
+  Until its first chunk arrives, a stream recovers like any request: repeated, then sent to the
+  fallback. After that, a failure ends the stream, because a reader may already have seen the
+  chunk.

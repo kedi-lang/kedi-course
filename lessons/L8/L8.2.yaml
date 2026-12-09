@@ -63,11 +63,12 @@ variants:
       - find: "> adapter: pydantic"
         replace: "> agent: pydantic"
     explain: |
-      The request now carries the agent's instruction part and tools, but the run ends the same
-      way: one request, then the budget error. In agent mode the second try is the agent's own
-      repair turn, and Kedi counts that request like any other.
+      The request now carries agent mode's artifact instructions and four artifact tools, but the
+      run ends the same way: one request, then the budget error. In agent mode the second try is
+      the agent's own repair turn, and Kedi counts that request like any other.
     assert:
       - "requests == 1"
-      - "len(tools(0)) > 0"
+      - "system(0) == ['artifacts.instructions']"
+      - "len(tools(0)) == 4"
       - "error == 'Run request budget exhausted (limit 1, consumed 1)'"
 takeaway: A budget counts requests, not asks. Every second chance you grant spends one.

@@ -36,6 +36,11 @@
     },
   };
 
+  function put(node, ...children) {
+    // replaceChildren without the "null" text a skipped child would leave.
+    node.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+  }
+
   function plain(htmlText) {
     // The text of build-time markdown, for screen-reader announcements.
     const box = document.createElement("div");
@@ -63,9 +68,13 @@
         lines.push(`  ${message.role}${message.name ? " " + message.name : ""}: ${text[0]}`);
         for (const line of text.slice(1)) lines.push(`    ${line}`);
       }
-      for (const tool of request.tools) lines.push(`  tool offered: ${tool.name}`);
+      for (const tool of request.tools) {
+        lines.push(`  tool offered: ${tool.name}: ${tool.description}`);
+        for (const line of JSON.stringify(tool.parameters, null, 2).split("\n")) lines.push(`    ${tool.name} parameters ${line}`);
+      }
       if (request.schema) for (const line of JSON.stringify(request.schema, null, 2).split("\n")) lines.push(`  schema ${line}`);
       if (request.answer_schema) for (const line of JSON.stringify(request.answer_schema, null, 2).split("\n")) lines.push(`  answer as sent ${line}`);
+      if (request.answer !== null && request.answer !== undefined) for (const line of JSON.stringify(request.answer, null, 2).split("\n")) lines.push(`  its answer ${line}`);
     });
     if (facts.stdout) for (const line of facts.stdout.trimEnd().split("\n")) lines.push(`printed: ${line}`);
     const outcome = facts.outcome;
@@ -130,10 +139,14 @@
     } else {
       box.append(el("h4", {}, "Answer schema: none, the answer is plain text"));
     }
+    if (request.answer !== null && request.answer !== undefined) {
+      box.append(el("h4", {}, "Its answer, as this lab scripts it"),
+        el("pre", { class: "answer" }, typeof request.answer === "string" ? request.answer : JSON.stringify(request.answer, null, 2)));
+    }
     if (request.answer_schema) {
       const added = Object.keys(request.answer_schema.properties || {}).filter((key) => !((request.schema || {}).properties || {})[key] && key !== "response");
       box.append(el("details", {},
-        el("summary", {}, "The answer as sent", el("span", { class: "size" }, `Kedi adds ${added.join(", ")}`)),
+        el("summary", {}, "The answer's schema as sent", el("span", { class: "size" }, added.length ? `Kedi adds ${added.join(", ")}` : "Kedi changes a field")),
         el("pre", {}, JSON.stringify(request.answer_schema, null, 2))));
     }
     return box;
@@ -255,12 +268,14 @@
     if (lab.takeaway) section.append(el("div", { class: "takeaway", html: lab.takeaway }));
 
     function showProgram(pick) {
-      const warnings = (current ? current.facts : lab.facts).warnings || [];
-      programBox.replaceChildren(
+      // Warnings are part of the reveal: before it, they would answer the prediction.
+      const warnings = state.revealed ? (current ? current.facts : lab.facts).warnings || [] : [];
+      put(programBox, [
         renderProgram(lab, current && !current.model_only ? current : null, state.revealed && !current ? spotChosen : null, pick),
         current && current.model_only ? el("p", { class: "same-program" }, "The program is the same; only the model's answers change.") : null,
         ...warnings.map((warning) => el("p", { class: "warning" },
-          el("strong", {}, `Kedi's editor warns, line ${warning.line}`), ` (${warning.code}): `, warning.message)));
+          el("strong", {}, `Kedi's editor warns, line ${warning.line}`), ` (${warning.code}): `, warning.message)),
+      ]);
     }
 
     function showWire(animate) {
@@ -399,7 +414,7 @@
       });
       if (p.kind === "number") pickControl.querySelectorAll("input, button").forEach((n) => (n.disabled = true));
       const right = state.skipped ? null : grade();
-      verdict.replaceChildren(
+      put(verdict,
         el("p", { class: right === null ? "verdict" : right ? "verdict right" : "verdict wrong" },
           right === null ? `You skipped. The answer: ${answerText()}.` : right ? `Right: ${answerText()}.` : `Not quite. The answer: ${answerText()}.`),
         p.explain ? el("div", { class: "explain", html: `<p>${p.explain}</p>` }) : null,
@@ -452,7 +467,7 @@
         if (i === spec.answer) b.classList.add("is-answer");
         else if (i === pick) b.classList.add("is-wrong");
       });
-      verdict.replaceChildren(el("p", { class: pick === spec.answer ? "verdict right" : "verdict wrong" },
+      put(verdict, el("p", { class: pick === spec.answer ? "verdict right" : "verdict wrong" },
         pick === spec.answer ? "Right." : `Not quite: it was "${plain(spec.choices[spec.answer])}".`),
         spec.explain ? el("div", { class: "explain", html: `<p>${spec.explain}</p>` }) : null);
     };

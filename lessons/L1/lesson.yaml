@@ -1,7 +1,7 @@
 id: L1
 number: 1
 title: What the model sees
-summary: A Kedi template is not the prompt. See what Kedi actually sends, and what one small change does to it.
+summary: What does Kedi actually send for a template? See the request, and what one small change does to it.
 intro: |
   Every lab on these pages is a small Kedi program and the request it sends, computed by Kedi
   itself with a scripted model: nothing here needs a key or costs anything.
@@ -13,13 +13,18 @@ intro: |
 
   The blue panel is *what the model sees*: the instruction parts Kedi writes, the messages
   as they reach the model, the tools it offers and the shape of answer it asks for.
+
+  Every program names its mode at the top. `> adapter: pydantic` is *direct mode*: Kedi sends
+  the request and takes the answer that comes back. `> agent: pydantic` runs the call as an
+  agent, which can call tools and take more turns before it answers. Lesson 5 compares them.
 labs: [L1.1, L1.2, L1.3, L1.4]
 reverse:
   lab: L1.1
   target: two-blocks
-  question: This program sent the requests on the right. Which one change to the base program did that?
+  question: This program sent the requests shown here. Which one change to the base program did that?
   explain: Two `>>` blocks are two prompts, so two requests, each with its own field list.
 outro: |
-  A template is compiled into a field list and a template string; the types you write go
-  to the schema, not into the sentence; and the form you use decides whether Kedi adds its
-  template instructions at all. Next: what `<x>` and `<<x>>` do to the request.
+  A template is compiled into a field list and a template string. The types and descriptions
+  you write go to the schema, not into the sentence; the form you use decides whether Kedi
+  adds its template instructions at all; and your own `> instructions:` arrive as a part of
+  their own, the same for every model. Next: what `<x>` and `<<x>>` do to the request.

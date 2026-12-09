@@ -3,7 +3,8 @@ title: "Reading `Stream[str]`"
 intro: |
   `[story: Stream[str]] <<` is a raw ask whose answer you can read while it arrives. `> show:`
   and `> loop` read the stream; `<story>` in the next prompt reads it too. The scripted model
-  sends its story word by word.
+  sends its story word by word. `` > loop [piece]: `story`: `` runs its body once for each item,
+  here each chunk, with the item in `piece`.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -62,28 +63,6 @@ variants:
       - "requests == 2"
       - "stdout == 'The cat sat. Then it slept.\\n'"
       - "value.startswith(\"(['T', 'h', 'e', ' ', 'c',\")"
-  - id: fallback
-    label: "Add `> fallback: openai/gpt-6.1-sol`, and let luna fail with a 503"
-    edits:
-      - find: "> model: openai/gpt-6-luna\n"
-        replace: "> model: openai/gpt-6-luna\n> fallback: openai/gpt-6.1-sol\n"
-    answers:
-      - {fail: 503}
-      - {fail: 503}
-      - {fail: 503}
-      - {text: "A cat found a sunny spot."}
-      - {text: "Cat finds sun."}
-    explain: |
-      This time luna fails with a 503 before it sends any text. No reader has seen a chunk yet,
-      so Kedi can still try again: it retries twice on luna (the default `request_retries`),
-      then sends the request to the fallback, and the stream carries sol's story. Once the first
-      chunk has arrived, Kedi neither retries nor falls back, because readers have already seen
-      that chunk; a failure then ends the stream with its error.
-    assert:
-      - "requests == 5"
-      - "models[3] == 'openai/gpt-6.1-sol'"
-      - "stdout == 'A cat found a sunny spot.\\n'"
-      - "user(4) == 'Summarize in three words: A cat found a sunny spot.'"
   - id: template-field
     label: Stream a template field instead
     edits:
@@ -91,7 +70,7 @@ variants:
         replace: ">> A very short story about a cat: [story: Stream[str]]"
     explain: |
       Kedi refuses the program before anything is sent: `Template field 'story' cannot stream
-      yet`. For now only a raw capture, `[x: Stream[...]] <<`, streams.
+      yet`. For now only a raw ask, `[x: Stream[...]] <<`, streams.
     assert:
       - "requests == 0"
       - "error_type == 'TypeError'"

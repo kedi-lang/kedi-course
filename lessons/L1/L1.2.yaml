@@ -1,38 +1,53 @@
 id: L1.2
-title: "Where does `: int` go?"
+title: Where does a description go?
 intro: |
-  `[year: int]` asks for a whole number. The model only ever reads text and a schema. Where
-  does the `int` end up?
+  `Annotated` adds a description to a field's type: `[director: Annotated[str, "Full name as
+  credited"]]` still asks for a string, and says which string you mean. The model reads
+  instruction parts, a message and an answer schema. Does the description reach the model,
+  and if so, where?
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
-  >> Spirited Away was directed by [director: str] and released in [year: int].
+  >> Spirited Away was directed by [director: Annotated[str, "Full name as credited"]] and released in [year: int].
   = `(director, year)`
 answers:
   - {director: Hayao Miyazaki, year: 2001}
 predict:
   kind: choice
-  question: Does the word `int` appear in the text the model reads?
+  question: Where does "Full name as credited" reach the model?
   choices:
-    - text: "Yes, the template keeps `[year: int]`."
-      when: "'year: int' in user(0)"
-    - text: No. The text says `[year]`; the type is in the answer schema.
-      when: "'year: int' not in user(0) and '\"integer\"' in schema_text(0)"
+    - text: In the sentence, next to the field.
+      when: "'Full name' in user(0)"
+    - text: In Kedi's instruction part.
+      when: "'Full name' in system_text(0)"
+    - text: In the answer schema, next to the field's type.
+      when: "'Full name' in schema_text(0)"
+    - text: Nowhere. It is a note for whoever reads the program.
+      when: "'Full name' not in user(0) + system_text(0) + schema_text(0)"
+      why: Kedi sends it. A description is how you tell the model what a field means.
   explain: |
-    The sentence shows `[year]`. The type goes to the schema the answer must fit:
-    `"year": {"title": "Year", "type": "integer"}`. If the answer does not fit, Kedi does not
-    accept it.
+    In the schema: `"director": {"description": "Full name as credited", "title": "Director",
+    "type": "string"}`. The sentence still reads `[director]`, and Kedi's instruction part is
+    the same as in lab L1.1. What you say about a field's answer, its type and what you mean by
+    it, goes to the schema.
 assert:
-  - "'[year]' in user(0)"
+  - "'[director]' in user(0)"
+  - "'Full name' not in user(0)"
+  - "schema(0)['properties']['director'] == {'description': 'Full name as credited', 'title': 'Director', 'type': 'string'}"
   - "schema(0)['properties']['year']['type'] == 'integer'"
 variants:
-  - id: described
-    label: Describe the field with `Annotated`
+  - id: no-description
+    label: "Drop the description: `Annotated[str]`"
     edits:
-      - find: "[director: str]"
-        replace: "[director: Annotated[str, \"Full name as credited\"]]"
-    explain: The description lands in the schema, next to the type. The sentence still reads `[director]`.
-    assert: ["schema(0)['properties']['director']['description'] == 'Full name as credited'", "'Full name as credited' not in user(0)"]
+      - find: "Annotated[str, \"Full name as credited\"]"
+        replace: "Annotated[str]"
+    explain: |
+      The schema loses its `description`; the sentence and Kedi's instruction part stay the same.
+      The editor also warns (`K-ANNOTATED-DESCRIPTION`): without a description, `Annotated[str]`
+      is just `str`.
+    assert:
+      - "'description' not in schema(0)['properties']['director']"
+      - "warnings == ['K-ANNOTATED-DESCRIPTION']"
   - id: untyped
     label: Drop the type from `[year]`
     edits:
@@ -41,16 +56,19 @@ variants:
     answers:
       - {director: Hayao Miyazaki, year: "2001"}
     explain: A field without a type is text, so the schema asks for a string and the value is `'2001'`, not `2001`.
-    assert: ["schema(0)['properties']['year']['type'] == 'string'"]
+    assert: ["schema(0)['properties']['year']['type'] == 'string'", "value == \"('Hayao Miyazaki', '2001')\""]
   - id: list
-    label: Ask for a list instead
+    label: "Ask for `director` as a `list[str]`"
     edits:
-      - find: "and released in [year: int]."
-        replace: "and voiced by [cast: list[str]]."
-      - find: "= `(director, year)`"
-        replace: "= `(director, cast)`"
+      - find: "Annotated[str,"
+        replace: "Annotated[list[str],"
     answers:
-      - {director: Hayao Miyazaki, cast: [Rumi Hiiragi, Miyu Irino]}
-    explain: The schema now asks for an array of strings. The text the model reads still just says `[cast]`.
-    assert: ["schema(0)['properties']['cast']['type'] == 'array'"]
-takeaway: Types and descriptions shape the schema, and the schema decides what Kedi accepts. The sentence only names the fields.
+      - {director: [Hayao Miyazaki], year: 2001}
+    explain: |
+      The schema now asks for an array of strings, and the description stays beside it. The
+      sentence still says just `[director]`.
+    assert:
+      - "schema(0)['properties']['director']['type'] == 'array'"
+      - "schema(0)['properties']['director']['description'] == 'Full name as credited'"
+      - "'[director]' in user(0)"
+takeaway: Types and descriptions go to the schema, the shape the answer must fit. The sentence only names the fields.

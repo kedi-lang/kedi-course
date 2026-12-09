@@ -27,13 +27,13 @@ answers:
   - {text: "You are welcome."}
 predict:
   kind: number
-  question: The session runs three turns. How many messages does the model read in the third request?
+  question: The session runs three turns. How many messages does the model read in the third request, not counting the system text?
   of: "len(messages(2))"
   explain: |
     Five: the user's three inputs and the model's two earlier replies. A text session runs each
-    turn as an ordinary call with the profile, in a conversation that belongs to the session,
-    so each turn carries the turns before it. Nobody wrote `> history: enabled`. A session keeps
-    its conversation anyway, since carrying it from turn to turn is what a session is for.
+    turn as an ordinary call with the profile, and each turn carries the turns before it.
+    Nobody wrote `> history: enabled`. A session carries its turns anyway, since carrying them
+    from turn to turn is what a session is for.
 assert:
   - "requests == 3"
   - "user(0) == 'Greet the user.'"
@@ -65,7 +65,7 @@ variants:
         replace: "  > instructions: Be brief.\n  > history: disabled\n"
     explain: |
       Nothing changes. `> history:` decides whether the program's own calls share a
-      conversation. A session has a conversation of its own, whatever `> history:` says.
+      conversation. Each turn of a session carries the earlier ones whatever `> history:` says.
     assert:
       - "len(messages(2)) == 5"
   - id: capture

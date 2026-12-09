@@ -16,11 +16,11 @@ predict:
   choices:
     - text: One request that begins with the sentence.
       when: "requests == 1 and user(0).startswith('Spirited')"
-    - text: One request that begins with something else.
-      when: "requests == 1 and not user(0).startswith('Spirited')"
-      why: Kedi puts the list of fields to fill before the template string.
+    - text: One request that begins with a list of the fields to fill.
+      when: "requests == 1 and user(0).startswith('Fields to be substituted')"
     - text: Two requests, one per field.
       when: "requests == 2"
+      why: One `>>` block is one prompt, however many fields it has.
   explain: |
     One template, one request. The model reads a field list first, then the template with each
     field reduced to its name: `[director]`, `[year]`. Its answer is the values, not the finished
@@ -39,7 +39,7 @@ variants:
     explain: A row under `>>` belongs to the same template, so it is still one request; the rows are joined with a newline.
     assert: ["requests == 1"]
   - id: two-blocks
-    label: Start that row with `>>`
+    label: Put the year in a second `>>` block
     edits:
       - find: " and released in [year: int]."
         replace: ".\n>> It was released in [year: int]."
@@ -58,7 +58,7 @@ variants:
       that prompt has not answered yet; Kedi refuses the program before it runs.
     assert: ["requests == 0", "error_type == 'KediParseError'"]
   - id: read-after
-    label: Use it in a second template
+    label: Use the director's name in a second `>>` block
     edits:
       - find: " and released in [year: int]."
         replace: ".\n>> <director> released it in [year: int]."
@@ -67,4 +67,4 @@ variants:
       - {year: 2001}
     explain: In a new `>>` block the first answer is known, so the second request reads `Hayao Miyazaki released it in [year].`
     assert: ["requests == 2", "'Hayao Miyazaki released it in [year].' in user(1)"]
-takeaway: One `>>` block is one request. The model fills in fields; it never sees your type annotations in the sentence.
+takeaway: One `>>` block is one request, however many rows and fields it has. The model answers with the field values, not the finished sentence.

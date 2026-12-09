@@ -8,13 +8,13 @@ intro: |
   request, and none of them changes your templates.
 
   This lesson watches two places in the request. The **system text** is built from instruction
-  parts: Kedi's, yours, and the ones the mode brings. The **messages** are the prompt alone,
-  unless history replays earlier prompts and answers before it.
-labs: [L5.1, L5.3, L5.2]
+  parts: the ones you write and the ones Kedi adds. The **messages** start as the prompt alone,
+  and history changes what comes with it.
+labs: [L5.1, L5.2, L5.3]
 reverse:
-  lab: L5.3
+  lab: L5.2
   target: instructions
-  question: This program sent the requests on the right. Which one change to the base program did that?
+  question: This program sent the requests shown here. Which one change to the base program did that?
   explain: The second request gained a `profile.instructions` part and still replays the first prompt and answer. New instructions keep the lane; a new model would have started a fresh one.
 outro: |
   Kedi builds the system text from parts in a fixed order: the template's contract, your

@@ -1,33 +1,30 @@
 id: L8
 number: 8
 title: Reliability
-summary: Budgets, retries and fallbacks all add or stop requests. See how Kedi counts them, and what it refuses to send.
+summary: Budgets, retries and fallbacks decide how many requests a run sends. See how Kedi counts them, and what it refuses to send.
 intro: |
   A real model fails now and then, answers in the wrong shape, or costs more than you meant to
-  spend. Kedi has a control for each: `> budget:` caps how many requests a run may send;
-  `> retries:` asks again after an answer that does not fit, and `request_retries` repeats a
-  request that failed; `> fallback:` sends the request to another model.
+  spend. Kedi has a control for each: `> fallback:` sends a request to another model,
+  `> retries:` asks again after an answer that does not fit, and `> budget:` caps how many
+  requests a run may send.
 
-  Each of these changes the number of requests, so these labs count them. Kedi counts a request
-  when it reaches a model, not when your program asks: one ask can become several requests,
-  and a budget can stop one before it leaves. In the fallback lab the scripted primary model
-  fails on purpose. The optional last lab shows one more check that stops a request before it
-  leaves: its size.
+  Each of these changes the number of requests, so these labs count them. In the fallback lab
+  the scripted primary model fails on purpose. The optional last lab checks a request's size.
 labs: [L8.1, L8.2, L8.3, L8.4]
 reverse:
   lab: L8.3
   target: no-retries
-  question: This program sent the two requests on the right. Which one change to the base program did that?
+  question: This run sent the two requests shown here. Which one change did that?
   explain: |
     One request on the primary, then one on the fallback, and the answer came back: the primary
     got no second try, so `request_retries` was set to 0. Adding a budget of two also sends two
     requests, but both go to the primary, and the run fails.
 outro: |
-  Kedi counts a request where it reaches a model. A retry, a repeat after a 503 and a fallback
-  attempt are each a request, and a budget counts every one, including those sent before its
-  line. A budget stops the next request before it leaves, and so does the size check when a
-  request would not fit the model's window.
+  Kedi counts a request where it reaches a model, not where your program asks. A retry, a
+  repeat after a 503 and a fallback attempt are each a request, and a budget counts every one,
+  including those sent before its line. A budget stops the next request before it leaves, and
+  so does the size check when a request would not fit the model's window.
 
   So far every answer has arrived in one piece. Next: streams, where the answer arrives in
-  pieces while the request is still running. A fallback still works there, but only until the
-  first piece arrives.
+  pieces while the request is still running. What should a fallback do once part of an answer
+  has already arrived?

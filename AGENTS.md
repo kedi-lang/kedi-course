@@ -111,7 +111,8 @@ One entry per model request, in order:
 - `{tool: lookup, args: {city: Paris}}` calls one of the program's tools (agent mode); add
   `text: "..."` to say something before the call (`Stream[Commentary]`);
 - `{fail: 503}` fails that request with an HTTP status (fallbacks, retries);
-  `{fail: 503, after: "Once "}` on a streamed request sends that text first, then fails.
+  `{fail: 503, after: "Once "}` on a streamed request sends that text first, then fails (on a
+  request that does not stream it simply fails).
 
 A request past the script gets a schema-valid synthetic answer, and the page says so. Script
 every request a lab shows.
@@ -155,6 +156,14 @@ What the build does for you:
   stay deterministic.
 - A program still running after 30 s fails the lab with a clear error (a session loop nobody
   closes, for example).
+- Each request also shows the model's answer as the lab scripts it, and tool results as the
+  JSON the model receives.
+- In a `parallel: true` lab, only requests that were in flight together are put in a fixed
+  order; the rest keep the order they went out in.
+- Two runs that fail with the same error at the same statement count as the same result, even
+  if lines above moved it; editor warnings appear only after the reveal.
+- `kedi-course check` prints each variant's guess (and any other accepted guess) and the
+  editor warnings of each run.
 - Labels, titles, choice texts and order labels are inline markdown, escaped: quote `<x>` and
   `<<x>>` freely inside backticks; use double backticks for code that contains a backtick.
 

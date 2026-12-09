@@ -3,7 +3,7 @@ title: Bounds and allowed values
 intro: |
   A type can say more than "a number". `Constraints`, imported from `kedi` in the Python block
   at the top, adds limits to a type: it goes inside backticks in the metadata slot of
-  `Annotated`. Here the score must be between 0 and 2, and the model answers `5`.
+  `Annotated`. Here the bounds are 0 and 2, and the model answers `5`.
 base: |
   ```
   from kedi import Constraints
@@ -26,14 +26,16 @@ predict:
     - text: The statement fails with a validation error.
       when: "not ok and requests == 1"
   explain: |
-    Kedi checks the answer against the whole type, bounds included, and 5 is more than 2
-    (`less_than_equal`). It never repairs a value: an answer fits or the statement fails. The
-    bounds reach the model too, as `"minimum": 0` and `"maximum": 2` in the schema, but a schema
-    only asks; the check is what holds.
+    Kedi checks the answer against the whole type, bounds included, and 5 is more than 2. Its
+    error wraps the validator's report, which names the broken bound. Kedi does not clamp a
+    value into range: an answer fits or the statement fails. The bounds reach the model too, as
+    `"minimum": 0` and `"maximum": 2` in the schema, but a schema only asks; the check is what
+    holds.
 assert:
   - "schema(0) == {'type': 'number', 'minimum': 0, 'maximum': 2}"
   - "error_type == 'DirectRetriesExhausted'"
-  - "'less_than_equal' in error"
+  - "error.startswith(\"The model's answer did not validate after 1 attempt\")"
+  - "\"Its last answer: {'response': 5}\" in error"
 variants:
   - id: literal
     label: "Allow only 0, 1 or 2 with `Literal`"
@@ -41,11 +43,13 @@ variants:
       - find: "Annotated[float, `Constraints(ge=0, le=2)`]"
         replace: "Literal[0, 1, 2]"
     explain: |
-      The schema now lists the allowed values, `"enum": [0, 1, 2]`, and 5 fails with
-      `literal_error`. A `Literal` is the tightest contract: only the values you list fit.
+      The schema now lists the allowed values, `"enum": [0, 1, 2]`. The statement still fails,
+      and the validator's report now says 5 is not one of them. A `Literal` is the tightest
+      contract: only the values you list fit.
     assert:
       - "schema(0) == {'enum': [0, 1, 2], 'type': 'integer'}"
-      - "'literal_error' in error"
+      - "error_type == 'DirectRetriesExhausted'"
+      - "error.startswith(\"The model's answer did not validate after 1 attempt\")"
   - id: no-bounds
     label: "Drop the bounds: plain `float`"
     edits:
@@ -63,12 +67,12 @@ variants:
       - find: "> model: openai/gpt-6-luna\n"
         replace: "> model: openai/gpt-6-luna\n> retries: 1\n"
     explain: |
-      Kedi's correction quotes the broken bound, `Input should be less than or equal to 2`, so
-      the model knows what to fix. Its second answer, `1.5`, fits.
+      Kedi's correction carries the validator's report, which names the bound the answer broke,
+      so the model knows what to fix. Its second answer, `1.5`, fits.
     assert:
       - "requests == 2"
       - "value == '1.5'"
-      - "any(m['role'] == 'correction' and 'less than or equal to 2' in m['text'] for m in messages(1))"
+      - "any(m['role'] == 'correction' and m['text'].startswith('The answer did not validate') and m['text'].endswith('Answer again with a corrected object.') for m in messages(1))"
   - id: late-prelude
     label: Move the Python block below the directives
     edits:
@@ -80,7 +84,7 @@ variants:
       `Constraints` and fails before any request.
     assert:
       - "requests == 0"
-      - "\"'Constraints' is not defined\" in error"
+      - "error.startswith(\"Invalid type expression 'Constraints(ge=0, le=2)'\")"
 takeaway: |
   The type is the whole contract: bounds and allowed values travel to the model in the schema,
-  and an answer outside them fails instead of being repaired.
+  and an answer outside them fails instead of being moved into range.

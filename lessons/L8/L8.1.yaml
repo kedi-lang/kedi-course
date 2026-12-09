@@ -55,8 +55,9 @@ variants:
       - find: "request_limit: 1"
         replace: "request_limit: 2"
     explain: |
-      In direct mode each ask is one request, so two asks fit a limit of two exactly. The second
-      request reads the first answer, and the program returns the action.
+      Here no answer fails and nothing is retried, so each ask is one request, and two asks fit a
+      limit of two exactly. The second request reads the first answer, and the program returns
+      the action.
     assert:
       - "requests == 2"
       - "user(1) == 'Propose one action for 38 passing tests and 2 failing export tests.'"

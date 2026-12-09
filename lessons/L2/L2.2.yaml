@@ -32,7 +32,7 @@ assert:
   - '"cat.png" not in user(0)'
 variants:
   - id: text-form
-    label: Make the first mention of `cat1` a substitution
+    label: Write `<cat1>` for the first mention
     edits:
       - find: "Does <<cat1>> match"
         replace: "Does <cat1> match"
@@ -44,7 +44,7 @@ variants:
       - "error_type == 'TypeError'"
       - "error.startswith('<cat1> renders text')"
   - id: spec-text
-    label: Make `spec` a substitution instead of a reference
+    label: Write `<spec>` instead of `<<spec>>`
     edits:
       - find: "in <<spec>>?"
         replace: "in <spec>?"
@@ -56,7 +56,7 @@ variants:
       - 'user(0).count("<document ") == 0'
       - '"the description in Wanted: an orange cat with green eyes.? Compare cat1" in user(0)'
   - id: same-file
-    label: Load `cat.png` again as `cat2` for the second mention
+    label: Load `cat.png` again as `cat2` and use `<<cat2>>` the second time
     edits:
       - find: "[cat1: Image] = `image(\"cat.png\")`\n"
         replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat.png\")`\n"
@@ -69,7 +69,7 @@ variants:
       - 'user(0).count("<image ") == 1'
       - '"Compare cat1 carefully" in user(0)'
   - id: other-file
-    label: Load `cat2.png` as `cat2` for the second mention
+    label: Load `cat2.png` as `cat2` and use `<<cat2>>` the second time
     edits:
       - find: "[cat1: Image] = `image(\"cat.png\")`\n"
         replace: "[cat1: Image] = `image(\"cat.png\")`\n[cat2: Image] = `image(\"cat2.png\")`\n"

@@ -1,8 +1,8 @@
 id: L1.3
-title: Five ways to ask
+title: Four ways to ask
 intro: |
-  Kedi has several ways to ask a model for something. They do not all send the same request.
-  Start with a typed ask: `[count: int] <<` puts the whole answer into `count`.
+  A `>>` template is not the only way to ask a model for something. Start with a typed ask:
+  `[count: int] <<` puts the whole answer into `count`.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -54,15 +54,20 @@ variants:
       - {text: "Three."}
     explain: A `>>` row with no field is still sent, as plain text with no schema, and the answer is discarded.
     assert: ["requests == 1", "schema(0) is None"]
-  - id: report
-    label: Ask for a whole record
+  - id: list
+    label: "Ask for a `list[int]` instead"
     edits:
-      - find: "[count: int] << How many sides has a triangle?"
-        replace: "~Shape(name, sides: int)\n[shape: Shape] << Describe a triangle."
-      - find: "= `count`"
-        replace: "= `shape.sides`"
+      - find: "[count: int]"
+        replace: "[count: list[int]]"
     answers:
-      - {name: triangle, sides: 3}
-    explain: A typed ask for a `~Shape` sends the record's schema; the message is still just your text.
-    assert: ["schema(0)['properties']['sides']['type'] == 'integer'", "system(0) == []"]
+      - [3]
+    explain: |
+      The schema is the type itself, now an array of integers, and the message is still your
+      question as written, so the answer must be a list such as `[3]`. A raw ask never wraps
+      its type in an object with one property per field, as a template does.
+    assert:
+      - "schema(0) == {'items': {'type': 'integer'}, 'type': 'array'}"
+      - "system(0) == []"
+      - "user(0) == 'How many sides has a triangle?'"
+      - "value == '[3]'"
 takeaway: '`<<` sends your words as they are; `>>` with fields sends Kedi''s template contract. The type decides the schema either way.'

@@ -56,13 +56,14 @@ variants:
       same spot: `'>' at column 9 closes nothing; write '\>' for a literal '>'`.
     assert: ["requests == 0", "error_line == 4", "'closes nothing' in error"]
   - id: python-string
-    label: Write the comparison as a Python string in backticks
+    label: "Write it as Python: ``Is `\"3 < 4\"` true?``"
     edits:
       - find: "Is 3 < 4"
         replace: "Is `\"3 < 4\"`"
     explain: |
-      Backticks run Python and insert its text, and inside them `<` is just a character. The
-      model reads the same `Is 3 < 4 true? [ok]` as with the escape.
+      Backticks mixed into template text run Python and insert the result as text, and inside
+      them `<` is just a character. The model reads the same `Is 3 < 4 true? [ok]` as with the
+      escape.
     assert: ["requests == 2", "'Is 3 < 4 true? [ok]' in user(0) + user(1)"]
-takeaway: 'In template text `<`, `>`, `[`, `]` and the backtick are delimiters, but arrows and comparisons are plain text. A delimiter without its partner stops the program before anything is sent.'
+takeaway: 'In template text `<`, `>`, `[`, `]` and the backtick are delimiters; `\` escapes and `#` starts a comment. Arrows and comparisons such as `->` and `<=` are plain text, but a lone `<` or `>` is not, and a delimiter without its partner stops the program before anything is sent.'
 optional: true

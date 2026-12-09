@@ -37,20 +37,36 @@ assert:
   - "error.startswith('The right-hand side is text, which does not match the annotation int')"
 variants:
   - id: backtick
-    label: Copy `count` with backticks instead
+    label: "Copy with backticks: `` [n: int] = `count` ``"
     edits:
       - find: "[n: int] = <count>"
         replace: "[n: int] = `count`"
     explain: |
       Backticks pass the value itself, so the program is accepted: the prompt goes out and the
-      status is shown. But that value is the text `"5"`, and Kedi does not convert it, so line 6
-      fails when it runs: `Annotation type mismatch: got str value`.
+      status is shown. But that value is the text `"5"`, and Kedi does not convert it, so the
+      `[n: int]` line fails when it runs (Kedi's message names no line): `Annotation type
+      mismatch: got str value`.
     assert:
       - "requests == 1"
       - "stdout == 'Five tickets are open.\\n'"
       - "error == 'Annotation type mismatch: got str value'"
+  - id: untyped
+    label: "Drop the annotation: `[n] = <count>`"
+    edits:
+      - find: "[n: int] = <count>"
+        replace: "[n] = <count>"
+    explain: |
+      Accepted: without an annotation, `n` is simply more text, so nothing on line 6 is wrong.
+      The prompt goes out and the status is shown, and the mistake surfaces only at line 7, in
+      Python: `can only concatenate str (not "int") to str`. The `int` annotation is what lets
+      Kedi catch it before anything is sent.
+    assert:
+      - "requests == 1"
+      - "stdout == 'Five tickets are open.\\n'"
+      - "error_type == 'TypeError'"
+      - "error_line == 7"
   - id: typed-count
-    label: Bind `count` as an `int` with backticks
+    label: "Bind `count` as an `int`: `` [count: int] = `5` ``"
     edits:
       - find: "[count] = 5"
         replace: "[count: int] = `5`"
@@ -59,7 +75,7 @@ variants:
       and Kedi judges the line by its form, not by what the variable holds.
     assert: ["error_code == 'K-TEXT-INIT'"]
   - id: wrapped
-    label: Convert with `int(count)` inside the substitution
+    label: "Convert inside the substitution: ``[n: int] = <`int(count)`>``"
     edits:
       - find: "[n: int] = <count>"
         replace: "[n: int] = <`int(count)`>"
@@ -68,14 +84,14 @@ variants:
       render that number as text again. A lone `<...>` is a substitution like any other.
     assert: ["error_code == 'K-TEXT-INIT'"]
   - id: convert
-    label: Convert with `int(count)` in backticks alone
+    label: "Convert in backticks alone: `` [n: int] = `int(count)` ``"
     edits:
       - find: "[n: int] = <count>"
         replace: "[n: int] = `int(count)`"
     explain: |
-      Single-backtick Python is the one way to get a value, and here you convert on purpose.
-      The prompt goes out, the status is shown, `n` is 5 and the program returns 6.
+      Single-backtick Python standing alone is the one way to get a value, and here you convert
+      on purpose. The prompt goes out, the status is shown, `n` is 5 and the program returns 6.
     assert:
       - "requests == 1"
       - "value == '6'"
-takeaway: 'A value comes only from single-backtick Python. Kedi never turns text into a number for you, and when it can see from the source that you asked it to, it refuses before sending anything.'
+takeaway: 'A value comes only from single-backtick Python standing alone. Kedi never turns text into a number for you, and when it can see from the source that you asked it to, it refuses before sending anything.'

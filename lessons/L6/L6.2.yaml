@@ -1,9 +1,10 @@
 id: L6.2
 title: Where does the result go?
 intro: |
-  In direct mode the model never sees a tool's result, but the program can keep it.
-  `[weather @get_weather]` is a tool capture: a field tied to the tool `get_weather`. The
-  scripted model answers `{city: Ankara, day: Friday}` for it.
+  `~Forecast(summary: str, rain: bool)` declares a record type with two fields; `get_weather`
+  returns one. In direct mode the model never sees a tool's result. `[weather @get_weather]` is
+  a tool capture: a field tied to the tool `get_weather`. The scripted model answers
+  `{city: Ankara, day: Friday}` for it.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -33,9 +34,11 @@ predict:
     request. Kedi tells the model what the field is for: "Fields a tool fills: write that tool's
     arguments in the field; the program calls the tool after your answer and the field holds its
     result". The model writes the arguments, Kedi validates them, calls `get_weather`, and binds
-    the tool's own value. The model still never sees the forecast.
+    the tool's own value. The model still never sees the forecast, and the editor has nothing to
+    warn about: a field holds the result.
 assert:
   - "requests == 1"
+  - "warnings == []"
   - "'The forecast is [weather].' in user(0)"
   - "'Fields a tool fills' in user(0)"
   - "value == \"Forecast(summary='showers in Ankara on Friday', rain=True)\""
@@ -49,11 +52,14 @@ variants:
       - {weather: "Mild and dry, most likely."}
     explain: |
       Now the model fills the field itself, so `weather` is its guess, a string. `get_weather` is
-      still offered, but no field holds its result, and the line about tool fields is gone from
-      the message.
+      still offered, as in lab L6.1, through `kedi_tool_calls` in the answer as sent. But no
+      field holds its result: the line about tool fields is gone from the message, and the
+      editor warns (`K-DIRECT-TOOL-RESULT`).
     assert:
       - "value == \"'Mild and dry, most likely.'\""
       - "'Fields a tool fills' not in user(0)"
+      - "'kedi_tool_calls' in answer_schema(0)['properties']"
+      - "warnings == ['K-DIRECT-TOOL-RESULT']"
       - "schema(0)['properties']['weather']['type'] == 'string'"
   - id: agent
     label: "Run it as an agent (`> agent: pydantic`)"

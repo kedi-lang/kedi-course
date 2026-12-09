@@ -1,8 +1,8 @@
 id: L2.1
 title: What text does a value have?
 intro: |
-  `<x>` and a single-backtick `` `x` `` both read the variable `x`. This program prints each
-  value both ways, then sends one prompt that uses `<items>`.
+  `<x>` and a single-backtick `` `x` `` both read the variable `x`. This program shows `flag`
+  and `items` both ways and `n` with `<n>`, then sends one prompt that uses `<items>`.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -25,20 +25,24 @@ predict:
       when: >-
         stdout.splitlines() == ['True', 'True', "['a', 'b']", "['a', 'b']", '1.10']
       why: That would be Python's form everywhere, and a float does not remember how you typed it.
+    - text: '`true`, `True`, `["a","b"]`, `[''a'', ''b'']`, `1.10`'
+      when: >-
+        stdout.splitlines() == ['true', 'True', '["a","b"]', "['a', 'b']", '1.10']
+      why: The float holds the number 1.1, not the digits you typed, so its text form is `1.1`.
     - text: '`true`, `True`, `["a","b"]`, `[''a'', ''b'']`, `1.1`'
       when: >-
         stdout.splitlines() == ['true', 'True', '["a","b"]', "['a', 'b']", '1.1']
     - text: '`true`, `true`, `["a","b"]`, `["a","b"]`, `1.10`'
       when: >-
         stdout.splitlines() == ['true', 'true', '["a","b"]', '["a","b"]', '1.10']
-      why: Backticks keep the Python value, and `> show:` prints a Python value the way Python does.
+      why: '`` > show: `flag` `` holds a backtick expression standing alone, so it keeps the Python value, and `> show:` prints a value the way Python does.'
   explain: |
     `<...>` writes a value's *text form*: one canonical spelling taken from the data alone, so
     `true` for a bool and compact JSON for a list. Kedi never runs the value's own `repr` for
-    this, because a `repr` can be opaque or leak data. Backticks keep the Python value, and
-    `> show:` prints it the way Python does: `True`, `['a', 'b']`. The float `1.10` is the
-    number 1.1 either way. The prompt gets the same text form that `> show:` printed:
-    `Count ["a","b"] as [count].`
+    this, because a `repr` can be opaque or leak data. A `> show:` line that holds only a
+    backtick expression keeps the Python value and prints it the way Python does: `True`,
+    `['a', 'b']`. The float `1.10` is the number 1.1, so its text form is `1.1`. The prompt
+    gets the same text form that `> show:` printed: `Count ["a","b"] as [count].`
 assert:
   - "requests == 1"
   - "ok"
@@ -48,7 +52,7 @@ assert:
     'Count ["a","b"] as [count].' in user(0)
 variants:
   - id: backtick-n
-    label: Show `n` with backticks
+    label: "Show `` `n` `` instead of `<n>`"
     edits:
       - find: "> show: <n>"
         replace: "> show: `n`"
@@ -79,7 +83,7 @@ variants:
       - "'whose order is not stable' in error"
       - "stdout.splitlines() == ['true', 'True']"
   - id: reference
-    label: Pass `items` to the prompt by reference
+    label: Write `<<items>>` in the prompt instead of `<items>`
     edits:
       - find: "Count <items> as"
         replace: "Count <<items>> as"
@@ -92,4 +96,4 @@ variants:
         'Count items as [count].' in user(0)
       - >-
         '<document id="items" type="application/json">\n["a","b"]\n</document>' in user(0)
-takeaway: '`<x>` always writes text, in one fixed form per type, and a prompt gets the same text that `> show:` prints. Backticks keep the Python value.'
+takeaway: '`<x>` always writes text, in one fixed form per type, and a prompt gets the same text that `> show:` prints. A backtick expression standing alone keeps the Python value.'

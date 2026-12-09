@@ -1,30 +1,34 @@
 id: L9
 number: 9
 title: Streams
-summary: A `Stream[...]` capture lets you read an answer while it arrives. See what its readers get, what its value is, and what Kedi stops doing after the first chunk.
+summary: A `Stream[...]` capture lets you read an answer while it arrives. See what its readers get, what its value is, and what happens when a stream breaks.
 intro: |
   Every call so far gave you its answer once it was complete. A stream gives you the pieces as
-  they arrive. You ask for one in the type of a raw capture: `Stream[str]` streams the model's
-  text, and `Stream[Report]` streams the fields of a type as they finish. (Kedi also has
-  `Stream[Commentary]`, what an agent says while it works, and `Stream[Audio]`, speech.)
+  they arrive. You ask for one in the type of a raw ask: `Stream[str]` streams the model's
+  text, and `Stream[Report]` streams a typed answer. (Kedi also has `Stream[Commentary]`, which
+  the optional last lab shows, and `Stream[Audio]`, for speech.)
 
   A stream is still a capture with one value. Two readers, `> show:` and `> loop`, take the
   chunks as they come; every other read waits for the value. The labs ask what each reader
-  gets, and what Kedi does when something fails once a reader has seen part of the answer.
-labs: [L9.1, L9.2]
+  gets, and what happens when the request fails partway.
+labs: [L9.1, L9.2, L9.3, L9.4]
 reverse:
   lab: L9.1
-  target: fallback
-  question: This program sent the requests on the right. Which one change to the base program did that?
-  explain: Three requests to luna, then the same prompt to `openai/gpt-6.1-sol`. That is a fallback after luna's 503s, and Kedi could still fall back because no chunk had arrived yet.
+  target: plain
+  question: This program sent the requests shown here and returned the value shown. Which one change to the base program did that?
+  explain: |
+    The requests and the printed line are the base's, but the loop collected single characters.
+    `story` was a plain `str`, and Python walks a `str` one character at a time. Dropping
+    `Stream` changes nothing Kedi sends; it changes what the readers get.
 outro: |
   A stream changes how the answer comes back, not what Kedi sends. `> show:` and `> loop` read
   the chunks as they arrive, and every reader sees all of them, from the first. Every other
   read waits for the value, which is exactly what the plain capture would give. Only a raw
   capture streams, and only a type with fields streams fields.
 
-  Once a reader has seen a chunk, Kedi does not take it back: it neither retries nor falls back
-  after the first chunk, and a field that has streamed keeps its value through a correction.
+  Once a reader may have seen a chunk, Kedi does not take it back: after the first chunk a
+  failed request is not repeated or sent to a fallback, and when `> retries:` sends a
+  correction, a field that has streamed keeps its value.
 
   A stream is one answer, read early. Next: sessions, an exchange with a model that stays open
   and takes more input as it goes.

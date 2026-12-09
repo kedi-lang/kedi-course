@@ -63,6 +63,7 @@ class _Recording:
     synthetic: bool = False
     in_flight: int = 0
     max_in_flight: int = 0
+    group: int = 0  # Calls sent while another is in flight share a group.
 
 
 def _display_model(name: str) -> str:
@@ -180,8 +181,8 @@ def _messages(messages: list[Any], output_tools: set[str]) -> list[dict[str, Any
                         out.append({"role": "correction", "text": str(part.content)})
                     else:
                         out.append({"role": "correction", "text": FRAMEWORK_NOTICE})
-                elif isinstance(part, ToolReturnPart):
-                    out.append({"role": "tool", "name": part.tool_name, "text": str(part.content)})
+                elif isinstance(part, ToolReturnPart):  # As the model receives it: JSON for values.
+                    out.append({"role": "tool", "name": part.tool_name, "text": part.model_response_str()})
                 elif isinstance(part, RetryPromptPart):
                     text = part.content if isinstance(part.content, str) else FRAMEWORK_NOTICE
                     out.append({"role": "correction", "text": text})
@@ -272,10 +273,12 @@ def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool
     def resolver(name: str) -> FunctionModel:
         def take(messages: list[Any], info: AgentInfo) -> Any:
             with recording.lock:
-                recording.events.append(("call", (name, list(messages), info)))
                 spec = next((s for s in unused if _fits(s, info)), None)
                 if spec is not None:
                     unused.remove(spec)
+                if recording.in_flight == 0:
+                    recording.group += 1
+                recording.events.append(("call", (name, list(messages), info, recording.group, spec)))
                 recording.in_flight += 1
                 recording.max_in_flight = max(recording.max_in_flight, recording.in_flight)
             return spec
@@ -343,9 +346,12 @@ def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool
     facts = _facts(recording, outcome, stdout.getvalue())
     facts["warnings"] = _warnings(source)
     if parallel:
-        # Requests sent together arrive in any order: show them in a fixed one.
-        facts["requests"].sort(key=lambda request: _ID.sub("id", json.dumps(request, sort_keys=True)))
+        # Requests sent together arrive in any order: show each such group in a fixed order,
+        # and the groups in the order they went out.
+        facts["requests"].sort(key=lambda request: (request["group"], _ID.sub("id", json.dumps(request, sort_keys=True))))
         facts["max_in_flight"] = recording.max_in_flight
+    for request in facts["requests"]:
+        del request["group"]
     return _stable_ids(facts)
 
 
@@ -363,13 +369,44 @@ def _render_for(renders: list[Any], messages: list[dict[str, Any]]) -> Any:
 
 def _answer_schema(info: AgentInfo, schema: dict[str, Any] | None) -> dict[str, Any] | None:
     """The answer's schema as the model receives it, when Kedi adds fields to the one it
-    rendered (``kedi_tool_calls`` in direct mode, a tool capture's arguments)."""
+    rendered (``kedi_tool_calls`` in direct mode, a tool capture's arguments in place of the
+    field)."""
 
     if not info.output_tools:
         return None
     delivered = info.output_tools[0].parameters_json_schema
-    added = set(delivered.get("properties", {})) - set((schema or {}).get("properties", {})) - {"response"}
-    return delivered if added else None
+    sent = delivered.get("properties", {})
+    rendered = (schema or {}).get("properties", {})
+    if set(sent) <= {"response"}:
+        return None  # A typed value travels wrapped; the schema is Kedi's as rendered.
+    changed = set(sent) != set(rendered) or any(_bare(sent[key]) != _bare(rendered[key]) for key in sent)
+    return delivered if changed else None
+
+
+def _bare(schema: Any) -> Any:
+    """A field's schema without the titles the framework adds, for comparison only."""
+
+    if isinstance(schema, dict):
+        return {key: _bare(value) for key, value in schema.items() if key != "title"}
+    if isinstance(schema, list):
+        return [_bare(item) for item in schema]
+    return schema
+
+
+def _scripted(spec: Any, info: AgentInfo) -> Any:
+    """What the model answered, as the lab scripted it (None when it failed or was synthetic).
+    In direct mode this is the whole answer, ``kedi_tool_calls`` included."""
+
+    if spec is None or (_is_control(spec) and "fail" in spec):
+        return None
+    if _is_control(spec):
+        answer: dict[str, Any] = {}
+        if "text" in spec:
+            answer["text"] = spec["text"]
+        if "tool" in spec:
+            answer["tool call"] = {"name": spec["tool"], "args": spec.get("args") or {}}
+        return answer
+    return spec
 
 
 def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[str, Any]:
@@ -379,7 +416,7 @@ def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[
         if kind == "render":
             renders.append(item)
             continue
-        name, raw_messages, info = item
+        name, raw_messages, info, group, spec = item
         messages = _messages(raw_messages, {tool.name for tool in info.output_tools})
         render = _render_for(renders, messages)
         schema = render.output_json_schema if render is not None else None
@@ -398,6 +435,8 @@ def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[
                 ],
                 "schema": schema,
                 "answer_schema": _answer_schema(info, schema),
+                "answer": _scripted(spec, info),
+                "group": group,
             }
         )
     return {

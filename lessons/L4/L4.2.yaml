@@ -1,9 +1,9 @@
 id: L4.2
 title: What runs at the same time?
 intro: |
-  Three templates; the third reads the answers of the first two. This lab runs the program the
-  way `kedi FILE` does, with Kedi's default concurrency on. The panel shows the requests in a
-  fixed order, not the order they were sent.
+  Three templates, written one after another. This lab runs the program the way `kedi FILE`
+  does, with Kedi's default concurrency on. The panel shows the requests in a fixed order, not
+  the order they were sent.
 parallel: true
 base: |
   > adapter: pydantic
@@ -25,10 +25,13 @@ predict:
     answers, so it waits for them and goes out alone. There is no operator for this: Kedi reads
     the dataflow from the program. Each template's output is a promise, and a later call waits
     only for the promises it reads.
+# Each request must be shown with its own render: the field its schema asks for is the one its
+# message names. Concurrent renders once paired a request with another's schema (review R0).
 assert:
+  - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
   - "requests == 3"
   - "max_in_flight == 2"
-  - "'Combine mango and teal into a [phrase].' in user(0) + user(1) + user(2)"
+  - "any('Combine mango and teal into a [phrase].' in text for text in users())"
   - "value == \"'teal mango'\""
 variants:
   - id: chain
@@ -40,9 +43,10 @@ variants:
       Now the color reads the fruit, so it waits for that answer, and the phrase still waits for
       both: a chain, one request at a time. Still three requests, but none of them overlap.
     assert:
+      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
       - "requests == 3"
       - "max_in_flight == 1"
-      - "'Name a [color] that goes with mango.' in user(0) + user(1) + user(2)"
+      - "any('Name a [color] that goes with mango.' in text for text in users())"
   - id: show
     label: Show the fruit right after asking for it
     edits:
@@ -54,6 +58,7 @@ variants:
       base's, but they no longer overlap. A line that needs a value now holds back every call
       written after it.
     assert:
+      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
       - "requests == 3"
       - "max_in_flight == 1"
       - "stdout == 'mango\\n'"
@@ -66,23 +71,9 @@ variants:
       Nothing reads anything now, so all three requests go out at once. Kedi runs independent
       calls on a shared pool of eight workers, so three fit.
     assert:
+      - "all(('[' + field + ']') in user(i) for i in range(requests) for field in schema(i)['properties'])"
       - "requests == 3"
       - "max_in_flight == 3"
-  - id: history
-    label: "Add `> history: enabled`"
-    edits:
-      - find: "> model: openai/gpt-6-luna\n"
-        replace: "> model: openai/gpt-6-luna\n> history: enabled\n"
-    explain: |
-      With history on, the three calls share one conversation, and a conversation keeps its
-      turns in order: each request carries the turns before it, so the requests cannot overlap.
-      The fruit and the color are independent as data, but not as turns. Lesson 5 looks at what
-      history puts into a request.
-    assert:
-      - "requests == 3"
-      - "max_in_flight == 1"
-      - "sorted([len(messages(0)), len(messages(1)), len(messages(2))]) == [1, 3, 5]"
 takeaway: |
-  Kedi sends independent calls together. A call waits for the values it reads; a line that
-  needs a value now holds back the calls after it; a shared conversation keeps its turns in
-  order.
+  Kedi sends independent calls together. A call waits for the values it reads, and a line that
+  needs a value now holds back the calls after it.

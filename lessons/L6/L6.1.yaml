@@ -2,8 +2,9 @@ id: L6.1
 title: Who sees the tool's result?
 intro: |
   `> use: lookup` offers the procedure `lookup` to the model as a tool. This program runs in
-  direct mode. The scripted model answers `city: Paris` and asks for one `lookup` call with
-  `city: Paris`. The body prints a line when it runs, so you can tell whether it ran.
+  direct mode, where the model gets one request. The scripted model answers `city: Paris` and
+  asks for one `lookup` call with `city: Paris`; the body prints a line when it runs. Kedi's
+  editor flags this program before it runs: its warning is under the program.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -19,29 +20,30 @@ answers:
   - {city: Paris, kedi_tool_calls: [{tool: lookup, args: {city: Paris}}]}
 predict:
   kind: choice
-  question: The model answers and asks for `lookup`. What happens next?
+  question: With one request and no loop, how does the model ask for the `lookup` call?
   choices:
-    - text: Kedi runs `lookup` and sends `facts about Paris` back to the model in a second request.
-      when: "requests == 2"
-    - text: Kedi runs `lookup` after the answer, and the model never sees `facts about Paris`.
-      when: "requests == 1 and 'lookup ran for Paris' in stdout"
-    - text: "Nothing: `lookup` never runs, because the model only wrote an answer."
-      when: "requests == 1 and stdout == ''"
-      why: The calls the model asks for are part of its answer, and Kedi runs them.
+    - text: "As a tool call: `lookup` is in the request's list of tools, as it would be for an agent."
+      when: "'lookup' in tools(0) and answer_schema(0) is None"
+    - text: "Inside its answer: the answer gets one more, optional field for the calls it wants."
+      when: "tools(0) == [] and answer_schema(0) is not None and 'kedi_tool_calls' in answer_schema(0)['properties']"
+    - text: "Either way: `lookup` is in the list of tools, and the answer also has a field for calls."
+      when: "'lookup' in tools(0) and answer_schema(0) is not None"
   explain: |
-    One request. In direct mode the model gets one request, so its answer carries the calls it
-    wants: Kedi adds an optional `kedi_tool_calls` list to the answer when it lowers the request
-    for the provider (the schema on the right is Kedi's own, from before that step). Kedi
-    validates the whole answer, then runs each call. By then the model has finished, so the
-    result has nowhere to go. Kedi's editor warns about this program (`K-DIRECT-TOOL-RESULT`):
-    "In direct mode the model writes this answer before lookup runs, so no field can depend on
-    its result."
+    Inside its answer. The request offers no tools at all: open *The answer as sent*. Kedi adds
+    an optional `kedi_tool_calls` list to the answer it asks for, and its description tells the
+    model that each call is run by the program after its answer and that the results do not
+    come back. (The *Answer schema* above it is Kedi's own, from before the list was added.)
+    Kedi validates the whole answer, then runs each call, so `lookup ran for Paris` is printed
+    after the model has finished, and `facts about Paris` has nowhere to go. That is what the
+    editor's warning says.
 assert:
   - "requests == 1"
   - "tools(0) == []"
+  - "answer_schema(0)['properties']['kedi_tool_calls']['description'].startswith('Tool calls this request asks for, each run by the program after your answer; their results do not come back to you.')"
   - "stdout == 'lookup ran for Paris\\n'"
   - "not any(m['role'] == 'tool' for m in messages(0))"
   - "value == \"'Paris'\""
+  - "warnings == ['K-DIRECT-TOOL-RESULT']"
 variants:
   - id: agent
     label: "Run it as an agent (`> agent: pydantic`)"
@@ -52,12 +54,15 @@ variants:
       - {tool: lookup, args: {city: Paris}}
       - {city: Paris}
     explain: |
-      Two requests. An agent gets `lookup` as a real tool and waits for it: request 2 carries the
-      call and its result, `facts about Paris`, so the model can use the result before it answers.
+      Two requests. An agent gets `lookup` in its list of tools and waits for the call: request 2
+      carries the call and its result, `facts about Paris`, so the model can use the result
+      before it answers. The answer needs no extra field, and the editor's warning goes away.
     assert:
       - "requests == 2"
       - "'lookup' in tools(0)"
+      - "answer_schema(0) is None"
       - "any(m['role'] == 'tool' and m['text'] == 'facts about Paris' for m in messages(1))"
+      - "warnings == []"
   - id: returns-none
     label: "Declare `lookup` as `-> None`"
     edits:
@@ -66,10 +71,9 @@ variants:
       - find: "  = facts about <city>\n"
         replace: ""
     explain: |
-      The same run: one request, and the body runs after the answer. A tool that returns nothing
-      only acts, so nothing is lost when no result comes back, and the editor's
-      `K-DIRECT-TOOL-RESULT` warning goes away.
-    assert: ["requests == 1", "'lookup ran for Paris' in stdout"]
+      Still one request, and the body still runs after the answer, but the editor's warning is
+      gone. A tool declared `-> None` only acts, so nothing is lost when no result comes back.
+    assert: ["requests == 1", "'lookup ran for Paris' in stdout", "'kedi_tool_calls' in answer_schema(0)['properties']", "warnings == []"]
   - id: no-use
     label: "Remove `> use: lookup`"
     edits:
@@ -78,9 +82,17 @@ variants:
     answers:
       - {city: Paris}
     explain: |
-      Nothing prints. Without `> use:` the procedure is not offered, so the answer has no
-      `kedi_tool_calls` list, the model cannot ask for a call, and the body never runs. The
-      request on the right looks the same because Kedi adds that list only when it lowers the
-      request.
-    assert: ["requests == 1", "stdout == ''"]
-takeaway: In direct mode a tool runs after the model's last word, so its result never reaches the model. When an answer depends on a tool's result, use agent mode.
+      Nothing prints. Without `> use:` the procedure is not offered: the answer as sent loses its
+      `kedi_tool_calls` list, so the model has no way to ask for a call, and the body never runs.
+      The warning goes with it.
+    assert: ["requests == 1", "stdout == ''", "answer_schema(0) is None", "warnings == []"]
+  - id: no-call
+    label: The model asks for no call
+    answers:
+      - {city: Paris}
+    explain: |
+      Nothing prints. The request is the same, `kedi_tool_calls` included, but this answer
+      leaves the list out, so Kedi has no call to run. A tool in direct mode runs only when the
+      model's answer asks for it.
+    assert: ["requests == 1", "stdout == ''", "'kedi_tool_calls' in answer_schema(0)['properties']", "value == \"'Paris'\""]
+takeaway: In direct mode the model asks for calls inside its answer, and Kedi runs them after the model's last word, so a result never reaches the model. When an answer depends on a tool's result, use agent mode.

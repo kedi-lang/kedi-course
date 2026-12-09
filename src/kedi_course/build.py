@@ -91,8 +91,9 @@ def highlight(source: str) -> list[str]:
 class Facts:
     """One run's facts, as lab expressions read them (``requests == 1``, ``user(0)``, ...)."""
 
-    def __init__(self, data: dict[str, Any]) -> None:
+    def __init__(self, data: dict[str, Any], source: str = "") -> None:
         self.data = data
+        self.source = source
 
     def scope(self) -> dict[str, Any]:
         data = self.data
@@ -138,6 +139,7 @@ class Facts:
             "all": all,
             "sorted": sorted,
             "range": range,
+            "json": json,
             "list": list,
             "set": set,
             "str": str,
@@ -160,6 +162,12 @@ class Facts:
         # The model id is shown on its own; what is compared is what Kedi sent and got back.
         requests = [{k: v for k, v in request.items() if k != "model"} for request in self.data["requests"]]
         seen = {key: self.data.get(key) for key in ("outcome", "stdout", "warnings", "max_in_flight")}
+        # An error is the same error at the same statement, wherever lines above it moved it.
+        outcome = dict(self.data["outcome"])
+        if outcome.get("line") and self.source:
+            outcome["line"] = self.source.split("\n")[outcome["line"] - 1].strip()
+        seen["outcome"] = outcome
+        seen["warnings"] = [(warning["code"], warning["message"]) for warning in seen["warnings"] or []]
         return json.dumps({**seen, "requests": requests}, sort_keys=True)
 
 
@@ -237,7 +245,7 @@ def build_lab(path: Path) -> dict[str, Any]:
     base_source = raw["base"].rstrip("\n") + "\n"
     parallel = bool(raw.get("parallel"))
     cwd = str(path.parent)  # A lab's files (images, documents) sit next to it.
-    base = Facts(_run(base_source, raw.get("answers"), parallel, cwd, where))
+    base = Facts(_run(base_source, raw.get("answers"), parallel, cwd, where), base_source)
     for expression in raw.get("assert") or []:
         if not base.eval(expression, f"{where} assert"):
             raise LabError(f"{where}: assertion failed on the base program: {expression}")
@@ -259,7 +267,7 @@ def build_lab(path: Path) -> dict[str, Any]:
         answers = entry.get("answers", raw.get("answers"))
         if source == base_source and answers == raw.get("answers"):
             raise LabError(f"{vwhere}: a variant changes the program, or the model's answers")
-        facts = Facts(_run(source, answers, parallel, cwd, vwhere))
+        facts = Facts(_run(source, answers, parallel, cwd, vwhere), source)
         for expression in entry.get("assert") or []:
             if not facts.eval(expression, f"{vwhere} assert"):
                 raise LabError(f"{vwhere}: assertion failed: {expression}")

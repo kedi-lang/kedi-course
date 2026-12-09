@@ -2,8 +2,9 @@ id: L7.2
 title: Delegation is a tool
 intro: |
   This program has no `> task`. With `> subagent: researcher` the coordinator's model decides
-  for itself whether to hand work to the researcher, and Kedi gives it the means to. Here the
-  model answers on its own, without delegating. What did it have to choose from?
+  for itself whether to hand work to the researcher, and Kedi gives it the means to. The scripted
+  coordinator hands the researcher a check with `delegate_task`. If the researcher gets a
+  request, it reports what it found; if the coordinator gets another turn, it answers.
 base: |
   > profile: researcher:
       > agent: pydantic
@@ -18,24 +19,38 @@ base: |
   [answer] << Is the export endpoint change ready to merge?
   = <answer>
 answers:
+  - tool: delegate_task
+    args: {subagent: researcher, task: Check whether the export endpoint change has integration tests.}
+  - {text: "It has unit tests only, no integration tests."}
   - {text: "Not yet: it has no integration tests."}
 predict:
   kind: number
-  question: Agent mode alone offers four artifact tools. How many tools does the coordinator's model get in all?
-  of: "len(tools(0))"
+  question: How many requests does this program send?
+  of: "requests"
   explain: |
-    Ten. `> subagent:` adds `delegate_task` and five tools for following up on children:
-    `continue_subagent`, `wait_subagent`, `cancel_subagent`, `subagent_status` and
-    `send_subagent_input`. Kedi cannot know whether the model will delegate, so it offers all of
-    them on every request the coordinator sends, and each one's schema costs input tokens.
-    Hover over `delegate_task`: its description lists the children and tells the model that a
-    child does not inherit the parent conversation. When the model does call it, the child runs
-    as a request of its own, and its reply comes back to the parent as the tool's result.
+    Three: the coordinator's, the researcher's, then the coordinator's again. The tool call ends
+    the coordinator's turn, and Kedi runs the child as a request of its own, in a fresh
+    conversation that holds only the task the model wrote. The child's reply comes back as the
+    tool's result (`id-1` stands in for a random run id; `final_result` is `null` because the
+    researcher declares no output), and the coordinator needs one more request to read it and
+    answer. Both coordinator requests carry `delegate_task` and five tools for following up on
+    children: Kedi cannot know whether the model will delegate, so it offers them on every
+    request, and each schema costs input tokens. Open `delegate_task` under *Tools the model may call*: its description
+    lists the children and tells the model that a child does not inherit the parent
+    conversation.
 assert:
-  - "requests == 1"
+  - "requests == 3"
+  - "system(0) == ['artifacts.instructions'] and system(2) == ['artifacts.instructions']"
+  - "system(1) == ['profile.instructions']"
+  - "system_text(1).startswith('Inspect the evidence before answering.')"
   - "user(0) == 'Is the export endpoint change ready to merge?'"
-  - "system(0) == ['artifacts.instructions']"
+  - "messages(1) == [{'role': 'user', 'text': 'Check whether the export endpoint change has integration tests.'}]"
+  - "[m['role'] for m in messages(2)] == ['user', 'tool call', 'tool']"
+  - "json.loads(messages(2)[2]['text']) == {'run_id': 'id-1', 'subagent': 'researcher', 'task_summary': 'It has unit tests only, no integration tests.', 'final_result': None}"
   - "tools(0)[:6] == ['delegate_task', 'continue_subagent', 'wait_subagent', 'cancel_subagent', 'subagent_status', 'send_subagent_input']"
+  - "tools(2) == tools(0)"
+  - "'researcher' in tool_text(0, 'delegate_task')"
+  - "'send_parent_message' in tools(1)"
   - "value == \"'Not yet: it has no integration tests.'\""
 variants:
   - id: blocking
@@ -46,9 +61,13 @@ variants:
     explain: |
       Only `delegate_task` stays, without its `background` argument. A blocking parent waits for
       each child to finish, so it needs no tools to continue, wait for, cancel or check on one,
-      and their schemas leave every request. Its children lose `send_parent_message` too: a
-      blocking parent gives them no channel back.
-    assert: ["tools(0) == ['delegate_task', 'read_artifact', 'search_artifacts', 'release_artifact', 'run_artifact_code']"]
+      and their schemas leave both of its requests. The researcher's request loses
+      `send_parent_message` too: a blocking parent gives its children no channel back.
+    assert:
+      - "requests == 3"
+      - "tools(0) == ['delegate_task', 'read_artifact', 'search_artifacts', 'release_artifact', 'run_artifact_code']"
+      - "'background' not in tool_schema(0, 'delegate_task')['properties']"
+      - "'send_parent_message' not in tools(1)"
   - id: pick-tools
     label: "Keep one follow-up tool with `> tools: wait_subagent`"
     edits:
@@ -56,37 +75,63 @@ variants:
         replace: "    > subagent: researcher\n    > workflow:\n        > tools: wait_subagent\n"
     explain: |
       `> tools:` chooses which follow-up tools a delegating parent gets; `delegate_task` is always
-      offered. With `wait_subagent` listed, the model may still start a child in the background,
-      because it has a way to collect the result.
-    assert: ["tools(0)[:2] == ['delegate_task', 'wait_subagent']", "len(tools(0)) == 6"]
+      offered. With `wait_subagent` listed, `delegate_task` keeps its `background` argument,
+      because the model has a way to collect a result it did not wait for. The researcher loses
+      `send_parent_message`: children can message their parent only when the parent is offered
+      `send_subagent_input`.
+    assert:
+      - "requests == 3"
+      - "tools(0)[:2] == ['delegate_task', 'wait_subagent']"
+      - "len(tools(0)) == 6"
+      - "'background' in tool_schema(0, 'delegate_task')['properties']"
+      - "'send_parent_message' not in tools(1)"
   - id: dynamic
     label: "Switch to `> workflow: dynamic`"
     edits:
       - find: "    > subagent: researcher\n"
         replace: "    > subagent: researcher\n    > workflow: dynamic\n"
     answers:
-      - {text: "Not yet: it has no integration tests."}
+      - tool: run_workflow
+        args:
+          code: |-
+            result = await researcher(task="Check whether the export endpoint change has integration tests.")
+            result["task_summary"]
+      - {text: "It has unit tests only, no integration tests."}
       - {text: "Not yet: it has no integration tests."}
     explain: |
-      Dynamic mode swaps every delegation tool for one, `run_workflow`, in which the model writes
-      a short script that calls each child like a function. A dynamic coordinator's answer must
-      come from such a workflow, so Kedi requires the call: it asks once more, then refuses an
-      answer that skipped it with `Required tool run_workflow was not called`.
+      Dynamic mode swaps every delegation tool for one, `run_workflow`, and the scripted model
+      uses it: it writes a short script in which the researcher is an async function. Kedi runs
+      the script, which sends the researcher the same task text as before, and the script's last
+      expression, the child's `task_summary`, comes back as the tool's result in place of the
+      whole record. A dynamic parent has no live-input tools, so the researcher loses
+      `send_parent_message` here too.
     assert:
-      - "tools(0)[0] == 'run_workflow'"
-      - "'delegate_task' not in tools(0)"
-      - "requests == 2"
-      - "error_type == 'RequiredToolCallError'"
+      - "requests == 3"
+      - "tools(0) == ['run_workflow', 'read_artifact', 'search_artifacts', 'release_artifact', 'run_artifact_code']"
+      - "messages(1) == [{'role': 'user', 'text': 'Check whether the export endpoint change has integration tests.'}]"
+      - "'send_parent_message' not in tools(1)"
+      - "messages(2)[2] == {'role': 'tool', 'name': 'run_workflow', 'text': 'It has unit tests only, no integration tests.'}"
   - id: direct
     label: "Run the coordinator in direct mode (`> adapter: pydantic`)"
     edits:
       - find: "    > agent: pydantic\n    > model: openai/gpt-6-luna\n    > subagent: researcher"
         replace: "    > adapter: pydantic\n    > model: openai/gpt-6-luna\n    > subagent: researcher"
     explain: |
-      Nothing is sent. Direct mode is one request with no tool loop, so the model would never
-      get a turn to read a child's result. Kedi refuses `> subagent:` there and names agent mode
-      as the fix.
+      Nothing is sent. Direct mode takes one answer per call, with no tool loop, so the
+      coordinator's model would never get the turn it needs to read a child's result. Kedi refuses `> subagent:`
+      there and names agent mode as the fix.
     assert:
       - "requests == 0"
       - "error.startswith('> subagent:, > max_agents: are agent-mode features')"
-takeaway: "`> subagent:` turns delegation into tools the parent's model may call, offered on every request it sends; `> workflow:` decides which ones."
+  - id: alone
+    label: The coordinator's model answers without delegating
+    answers:
+      - {text: "Not yet: it has no integration tests."}
+    explain: |
+      One request, and it still carries all six delegation tools: Kedi offers them whether or not
+      the model uses them. Delegating cost the base two more requests, the child's and the
+      parent's second turn.
+    assert:
+      - "requests == 1"
+      - "tools(0)[:6] == ['delegate_task', 'continue_subagent', 'wait_subagent', 'cancel_subagent', 'subagent_status', 'send_subagent_input']"
+takeaway: "`> subagent:` turns delegation into tools offered on every request the parent sends. A delegation costs the child's request plus one more parent turn; `> workflow:` decides which tools are offered."

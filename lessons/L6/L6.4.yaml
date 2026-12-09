@@ -2,8 +2,8 @@ id: L6.4
 title: When a tool fails
 intro: |
   `find` raises `LookupError` for an order it does not know. The scripted agent asks for
-  `ord_1` first, then for `ord_2`, then reports a status. The body prints a line on every
-  attempt.
+  `ord_1`; if it learns that this failed, it asks for `ord_2` and then reports a status. The
+  body prints a line on every attempt.
 base: |
   > agent: pydantic
   > model: openai/gpt-6-luna
@@ -36,7 +36,7 @@ predict:
 assert:
   - "requests == 3"
   - "stdout == 'find ord_1\\nfind ord_2\\n'"
-  - "any(m['role'] == 'tool' and m['text'].startswith('Tool find failed: LookupError: no order ord_1; known: ord_2.') for m in messages(1))"
+  - "any(m['role'] == 'tool' and 'Tool find failed: LookupError: no order ord_1; known: ord_2.' in m['text'] for m in messages(1))"
   - "any(m['role'] == 'tool' and m['text'] == 'found ord_2' for m in messages(2))"
 variants:
   - id: type-error
@@ -45,10 +45,11 @@ variants:
       - find: "raise LookupError"
         replace: "raise TypeError"
     explain: |
-      The run ends at the first call. Kedi sends back only the failures that better arguments can
-      fix; any other exception, such as `TypeError`, points at a bug in the program, so Kedi
-      stops the run instead of letting the model work around it.
-    assert: ["not ok", "error_type == 'KediTypeExecutionError'", "stdout == 'find ord_1\\n'"]
+      The run ends at the first call, with the `TypeError` at line 9, the `raise`. Kedi sends back
+      only the failures that better arguments can fix; any other exception, such as `TypeError`,
+      points at a bug in the program, so Kedi stops the run instead of letting the model work
+      around it.
+    assert: ["not ok", "requests == 1", "error_type == 'TypeError'", "error_line == 9", "stdout == 'find ord_1\\n'"]
   - id: retries
     label: "Add `retries: 2` to `> tool:`"
     edits:
@@ -66,8 +67,9 @@ variants:
     answers:
       - {status: Order ord_1 is on its way., kedi_tool_calls: [{tool: find, args: {order_id: ord_1}}]}
     explain: |
-      The statement fails. In direct mode the call runs after the model's only answer, so there
-      is no one to send the failure to: a failing call fails the statement and binds nothing.
-    assert: ["not ok", "'LookupError' in error", "stdout == 'find ord_1\\n'"]
+      The statement fails with the `LookupError` itself, at line 9. In direct mode the call runs
+      after the model's only answer, as the editor's warning says, so there is no one to send the
+      failure to: a failing call fails the statement and binds nothing.
+    assert: ["not ok", "requests == 1", "error_type == 'LookupError'", "error_line == 9", "stdout == 'find ord_1\\n'", "warnings == ['K-DIRECT-TOOL-RESULT']"]
 takeaway: A failure that better arguments can fix goes back to the agent as the call's result. Any other failure, and any failure in direct mode, stops the statement.
 optional: true

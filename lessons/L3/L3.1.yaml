@@ -2,8 +2,8 @@ id: L3.1
 title: The answer does not fit
 intro: |
   This is the typed ask from L1: `[count: int]` wants a whole number. This time the model
-  answers `three` the first time, and `3` if it is asked again. `three` is text, so it does not
-  fit the schema `{"type": "integer"}`. What does Kedi do with it?
+  answers `three` the first time, and `3` if it is asked again. `three` is a word, not a
+  number, so it does not fit the schema `{"type": "integer"}`. What does Kedi do with it?
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -17,16 +17,17 @@ predict:
   question: How many requests does this program send to the model?
   of: requests
   explain: |
-    One. In direct mode a call is exactly one request, and Kedi adds no hidden retries. The
-    answer does not validate as an `int`, so the statement fails with `DirectRetriesExhausted`.
-    The error quotes the model's answer and the validation error, so you can see what went
-    wrong. The `3` the model would have given is never asked for.
+    One. In direct mode an answer that does not validate gets no second try unless you ask for
+    one, so the statement fails with `DirectRetriesExhausted` after the first answer. The error
+    quotes the model's answer and the validation error, so you can see what went wrong. The `3`
+    the model would have given is never asked for. (A request the provider cannot serve, such
+    as a 503, is a different case: lesson 8 counts those repeats.)
 assert:
   - "requests == 1"
   - "error_type == 'DirectRetriesExhausted'"
   - "error_line == 3"
-  - "'did not validate after 1 attempt' in error"
-  - "'three' in error"
+  - "error.startswith(\"The model's answer did not validate after 1 attempt\")"
+  - "\"Its last answer: {'response': 'three'}\" in error"
 variants:
   - id: retry
     label: "Add `> retries: 1` above the ask"
@@ -35,8 +36,8 @@ variants:
         replace: "> model: openai/gpt-6-luna\n> retries: 1\n"
     explain: |
       Now Kedi sends the answer back once, with the validation error, and asks again. The second
-      answer, `3`, fits: two requests, and `count` is `3`. Second chances cost requests, so Kedi
-      gives them only when you ask.
+      answer, `3`, fits: two requests, and `count` is `3`. A second chance for an answer that
+      does not fit costs a request, so Kedi gives one only when you ask.
     assert:
       - "requests == 2"
       - "value == '3'"
@@ -49,24 +50,29 @@ variants:
         replace: "> agent: pydantic"
     explain: |
       Also two requests, and `count` is `3`. Pydantic AI's agent loop gives an answer that does
-      not validate one more try by default. The framework writes that correction itself, so the
-      panel does not show it. In agent mode `> retries: n` replaces the framework's default.
+      not validate one more try by default. The framework writes that correction in its own
+      words, so the panel shows a notice in its place, not Kedi's `The answer did not validate`.
+      In agent mode `> retries: n` replaces the framework's default.
     assert:
       - "requests == 2"
       - "value == '3'"
       - "'artifacts.instructions' in system(0) and len(tools(0)) > 0"
-  - id: text
-    label: "Ask for `str` instead of `int`"
+      - "any(m['role'] == 'correction' for m in messages(1))"
+      - "not any('did not validate' in m['text'] for m in messages(1))"
+  - id: union
+    label: "Accept text as well: `int | str`"
     edits:
       - find: "[count: int]"
-        replace: "[count: str]"
+        replace: "[count: int | str]"
     explain: |
-      A `str` ask is plain text: no schema, and any words fit. One request, and `count` is
-      `'three'`. The type is the contract, so a looser type accepts a looser answer.
+      The schema now offers two shapes, an integer or a string, and `three` fits the second.
+      One request, and `count` is `'three'`. A wider type is a looser contract: more answers
+      fit it.
     assert:
       - "requests == 1"
-      - "schema(0) is None"
+      - "schema(0) == {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}"
       - "value == \"'three'\""
+      - "warnings == []"
   - id: after
     label: "Put `> retries: 1` after the ask"
     edits:
@@ -80,4 +86,4 @@ variants:
       - "error_type == 'DirectRetriesExhausted'"
 takeaway: |
   In direct mode an answer that does not fit the type fails the statement after one request.
-  `> retries: n` is how you ask for second chances.
+  Kedi sends it back for a second try only when `> retries: n` asks it to.

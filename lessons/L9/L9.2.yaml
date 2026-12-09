@@ -1,10 +1,10 @@
 id: L9.2
-title: "Fields as they finish: `Stream[Report]`"
+title: "A typed answer as it streams: `Stream[Report]`"
 intro: |
-  `Stream[Report]` streams a typed answer: each chunk is a snapshot of the `Report` fields that
-  have finished so far. The loop records `snap.ready_fields()` for each snapshot, the names of
-  the fields that snapshot holds. `> retries: 1` lets Kedi ask once more if an answer does not
-  fit the type; this answer fits.
+  `Stream[Report]` streams a typed answer as snapshots. The loop records `snap.ready_fields()`
+  for each one: the names of the fields that snapshot holds. `> retries: 1` lets Kedi ask once
+  more if an answer does not fit the type; this answer fits. `~Report(...)` declares a record
+  type with three fields; `title` has no type, so it is text.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -41,15 +41,28 @@ assert:
   - "value == \"[('title',), ('title', 'risks'), ('title', 'risks', 'score')]\""
   - "stdout == \"title: Parser review\\nrisks: ['null deref']\\nscore: 7\\n\""
 variants:
+  - id: read-score
+    label: "Record `snap.score` instead"
+    edits:
+      - find: "snap.ready_fields()"
+        replace: "snap.score"
+    explain: |
+      The loop fails on its first pass, at line 8: `FieldNotStreamed`, `Report.score has not
+      finished streaming yet`. The first snapshot holds only `title`. A snapshot gives a field's
+      value only once the field has finished, never a value the model is still writing.
+    assert:
+      - "requests == 1"
+      - "error_type == 'FieldNotStreamed'"
+      - "error_line == 8"
+      - "error == 'Report.score has not finished streaming yet'"
   - id: is-ready
     label: "Record `snap.is_ready(\"score\")` instead"
     edits:
       - find: "snap.ready_fields()"
         replace: "snap.is_ready(\"score\")"
     explain: |
-      `[False, False, True]`: `score` is ready only in the last snapshot. A snapshot gives a
-      field's value only once the field has finished (reading `snap.score` earlier raises
-      `FieldNotStreamed`), so ask `is_ready` or `ready_fields()` before you read a field.
+      `[False, False, True]`: `score` is ready only in the last snapshot. Ask `is_ready`, or
+      look in `ready_fields()`, before you read a field from a snapshot.
     assert:
       - "value == '[False, False, True]'"
   - id: capped

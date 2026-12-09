@@ -1,8 +1,9 @@
 id: L4.1
 title: The trailing colon
 intro: |
-  `> if:` picks a branch. The condition here is a Python expression in backticks, and the
-  numbers it compares are already in the program. Who decides which branch runs?
+  `> if:` picks a branch, and `> else:` runs when its condition does not hold. The condition
+  here is a Python expression in backticks, with a colon after it. Who decides which branch
+  runs?
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -43,10 +44,15 @@ variants:
     explain: |
       Without the colon the condition is a claim for the model, and a claim cannot hold a bare
       backtick expression: Kedi needs `<...>` around it to know where its value goes in the
-      sentence. Kedi refuses the program before it runs.
-    assert: ["requests == 0", "error_type == 'KediParseError'"]
+      sentence. Kedi refuses the program before it runs, though its message says only
+      `unexpected syntax`.
+    assert:
+      - "requests == 0"
+      - "error_type == 'KediParseError'"
+      - "error_code == 'K-PARSE' and error == 'unexpected syntax'"
+      - "error_line == 6"
   - id: claim
-    label: Delete the colon and wrap the expression in `<...>`
+    label: Swap the colon for `<...>` around the expression
     edits:
       - find: "> if: `population > minimum`:"
         replace: "> if: <`population > minimum`>"

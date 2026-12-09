@@ -1,0 +1,85 @@
+id: L9.4
+title: "An agent's commentary: `Stream[Commentary]`"
+optional: true
+intro: |
+  In agent mode the model can write some text and call a tool in the same turn. Here the
+  scripted agent writes `Checking the registry.` and calls `lookup`; with the result, it
+  answers `kedi-fal is at 2.4.1.` The tool is a Python function marked read-only, so it runs
+  without an approval.
+base: |
+  ```
+  import kedi
+
+  @kedi.tool(risk="read_only")
+  def lookup(package: str) -> str:
+      """Look up a package's latest version in the registry."""
+      return "2.4.1"
+  ```
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  > use: lookup
+  [answer: Stream[Commentary]] << Find the latest version of kedi-fal.
+  > show: `answer`
+  = <answer>
+answers:
+  - {text: "Checking the registry.", tool: lookup, args: {package: kedi-fal}}
+  - {text: "kedi-fal is at 2.4.1."}
+predict:
+  kind: choice
+  question: "What does `` > show: `answer` `` print?"
+  choices:
+    - text: "`Checking the registry.`"
+      when: "stdout == 'Checking the registry.\\n'"
+    - text: "`Checking the registry.`, then `kedi-fal is at 2.4.1.`"
+      when: "'Checking the registry.' in stdout and 'kedi-fal is at 2.4.1.' in stdout"
+      why: The final answer is the stream's value, not one of its chunks.
+    - text: "`kedi-fal is at 2.4.1.`"
+      when: "stdout == 'kedi-fal is at 2.4.1.\\n'"
+  explain: |
+    Only `Checking the registry.` A commentary chunk is a whole message the agent writes before
+    a tool call. The final answer is not commentary: it comes only as the value, so `<answer>`
+    returns `kedi-fal is at 2.4.1.` and `> show:` never prints it. The second request shows the
+    commentary where the model left it, just before its `lookup` call.
+assert:
+  - "requests == 2"
+  - "stdout == 'Checking the registry.\\n'"
+  - "[m['role'] for m in messages(1)] == ['user', 'model', 'tool call', 'tool']"
+  - "messages(1)[1]['text'] == 'Checking the registry.'"
+  - "value == \"'kedi-fal is at 2.4.1.'\""
+variants:
+  - id: no-tool
+    label: The agent answers at once, without calling `lookup`
+    answers:
+      - {text: "kedi-fal is at 2.4.1."}
+    explain: |
+      One request, and nothing is printed. The agent's only text is its final answer, which is
+      the value, and with no tool call there is nothing said on the way. The value is the same.
+    assert:
+      - "requests == 1"
+      - "stdout == ''"
+      - "value == \"'kedi-fal is at 2.4.1.'\""
+  - id: two-lookups
+    label: The agent looks up two packages, with a line before each
+    answers:
+      - {text: "Checking the registry.", tool: lookup, args: {package: kedi-fal}}
+      - {text: "Checking kedi too.", tool: lookup, args: {package: kedi}}
+      - {text: "kedi-fal is at 2.4.1."}
+    explain: |
+      Two chunks, one per message, and `> show:` prints each on a line of its own. A commentary
+      chunk is always a whole message, never part of one.
+    assert:
+      - "requests == 3"
+      - "stdout == 'Checking the registry.\\nChecking kedi too.\\n'"
+  - id: raw-text
+    label: "Stream `str` instead (`Stream[str]`)"
+    edits:
+      - find: "[answer: Stream[Commentary]]"
+        replace: "[answer: Stream[str]]"
+    explain: |
+      Both texts, run together on one line: `Checking the registry.kedi-fal is at 2.4.1.` A text
+      stream carries all the visible text the model writes, the words before the tool call and
+      the final answer alike, as it arrives. The value is still only the final answer.
+    assert:
+      - "stdout == 'Checking the registry.kedi-fal is at 2.4.1.\\n'"
+      - "value == \"'kedi-fal is at 2.4.1.'\""
+takeaway: "`Stream[Commentary]` streams the whole messages an agent writes before its tool calls; the final answer comes only as the value."
