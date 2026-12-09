@@ -1,0 +1,46 @@
+id: L1.4
+title: What changes when the model changes?
+intro: |
+  The request on the right was built for `openai/gpt-6-luna`. Kedi writes its part of the
+  request before any model sees it.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  >> Spirited Away was directed by [director: str] and released in [year: int].
+  = `(director, year)`
+answers:
+  - {director: Hayao Miyazaki, year: 2001}
+predict:
+  kind: number
+  question: How many instruction parts does Kedi send with this request?
+  of: "len(system(0))"
+  explain: One part, `template.instructions`. The variants show what adds parts, and what does not.
+assert:
+  - "system(0) == ['template.instructions']"
+variants:
+  - id: other-model
+    label: Change the model to `anthropic/claude-sonnet-5-5`
+    edits:
+      - find: "openai/gpt-6-luna"
+        replace: "anthropic/claude-sonnet-5-5"
+    explain: |
+      Kedi's part of the request is the same for both models: same parts, same text, same schema.
+      (How each provider's library then packages it can differ; this page shows what Kedi sends.)
+    assert: ["system(0) == ['template.instructions']"]
+  - id: instructions
+    label: Add `> instructions:`
+    edits:
+      - find: "> model: openai/gpt-6-luna\n"
+        replace: "> model: openai/gpt-6-luna\n> instructions: Answer as a careful film historian.\n"
+    explain: Your instructions become a part of their own, after Kedi's template instructions.
+    assert: ["len(system(0)) == 2", "'film historian' in system_text(0)"]
+  - id: agent
+    label: "Run it as an agent (`> agent: pydantic`)"
+    edits:
+      - find: "> adapter: pydantic"
+        replace: "> agent: pydantic"
+    explain: |
+      Agent mode is a different contract: more instruction parts and tools the model may call.
+      The template itself reaches the model the same way.
+    assert: ["len(system(0)) > 1", "len(tools(0)) > 0"]
+takeaway: Changing the model leaves Kedi's request alone. Instructions and the mode change it.

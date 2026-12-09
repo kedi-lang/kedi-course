@@ -1,0 +1,140 @@
+# Writing the Kedi course
+
+The course teaches Kedi by showing what a program sends to the model. Every lab is a small
+program, one prediction, and two to five one-change variants. Kedi itself computes every
+result offline with a scripted model, at build time. **Nothing a reader is graded against is
+typed by hand.** You write programs, scripted answers, questions, predicates and prose; the
+build derives the counts, schemas, errors, answers and diffs.
+
+## Commands
+
+```console
+uv sync                       # Kedi from PyPI (see pyproject.toml), the course package
+.venv/bin/kedi-course check L3   # build one lesson in memory; never touches site/
+.venv/bin/kedi-course build      # run every lab and write site/
+.venv/bin/kedi-course build --check   # fail if site/ is stale
+.venv/bin/kedi-course run FILE   # run any Kedi file offline and print what the model sees
+```
+
+When several people (or agents) write lessons at once, each runs `check` on their own lesson.
+Only one final `build` writes `site/`.
+
+## Layout
+
+```text
+lessons/L<n>/lesson.yaml   the lesson: title, summary, intro, lab order, reverse lab, outro
+lessons/L<n>/L<n>.<k>.yaml one lab
+src/kedi_course/           harness (runs programs), build (labs to pages), cli
+web/                       course.js, course.css, home.md (copied into site/)
+site/                      generated; commit it with the sources
+research/                  the research the labs come from (BRIEF.md, probes/)
+```
+
+## A lesson (`lesson.yaml`)
+
+```yaml
+id: L3
+number: 3
+title: Types are contracts
+summary: One sentence for the lesson list (inline markdown).
+intro: |
+  Markdown paragraphs before the first lab.
+labs: [L3.1, L3.2]            # order on the page; a lab with `optional: true` goes in a fold
+reverse:                       # the closing "work backwards" lab (one per lesson)
+  lab: L3.1                    # a lab of this lesson
+  target: retry                # one of its variant ids; its result must differ from every other variant's
+  question: Which one change to the base program gave these requests?
+  explain: Inline markdown shown after the reader picks.
+outro: |
+  Markdown after the last lab: what the lesson showed, and what comes next.
+```
+
+## A lab (`L3.1.yaml`)
+
+```yaml
+id: L3.1
+title: The answer does not fit
+intro: |
+  Markdown: set up the program in two or three sentences. Do not give the answer away.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [count: int] << How many sides has a triangle?
+  = `count`
+answers:                       # the model's answers, one per model request, in order
+  - three
+predict:
+  kind: choice                 # choice | number | order | line
+  question: What happens in direct mode?
+  choices:
+    - text: It retries silently and returns 3.
+      when: "requests == 2 and ok"            # a predicate over the base run's facts
+    - text: The statement fails after one request.
+      when: "requests == 1 and not ok"
+      why: Optional, shown under the choice after the reveal.
+  explain: Inline markdown shown after the reveal.
+assert:                        # facts the base run must have; the build fails otherwise
+  - "error_type == 'DirectRetriesExhausted'"
+variants:                      # 2 to 5, each exactly ONE change to the base
+  - id: retry
+    label: Add `> retries: 1`      # what the change is, as the reader would say it
+    edits:                          # exact substring replacements, applied to the base
+      - find: "> model: openai/gpt-6-luna\n"
+        replace: "> model: openai/gpt-6-luna\n> retries: 1\n"
+    answers: [three, 3]             # optional; defaults to the lab's answers
+    explain: Inline markdown shown after the reader sees the change.
+    assert: ["requests == 2", "value == '3'"]
+takeaway: One sentence, the lab's point.
+optional: false
+```
+
+### Prediction kinds
+- **choice**: 2 to 4 choices, each with a `when` predicate. Exactly one must be true of the base
+  run, or the build fails.
+- **number**: `of:` an expression giving a whole number, e.g. `requests` or `len(system(0))`.
+- **order**: `of:` an expression giving a list, e.g. `system(0)`; optional `labels:` maps
+  items to the words shown. The reader puts the items in order.
+- **line**: the base run must fail at a line; the reader picks the line in the program.
+
+Each variant also gets a one-tap guess (same result, different result, fails before sending),
+graded from the facts. You do not write that answer.
+
+### Scripted answers
+One entry per model request, in order:
+- a scalar or list is a typed answer (`3`, `three`, `[a, b]`);
+- a mapping of field names is a template's or record's answer (`{director: ..., year: 2001}`);
+- `{text: "..."}` is a plain text answer;
+- `{tool: lookup, args: {city: Paris}}` calls one of the program's tools (agent mode);
+- `{fail: 503}` fails that request with an HTTP status (fallbacks, retries).
+
+A request past the script gets a schema-valid synthetic answer, and the page says so. Script
+every request a lab shows.
+
+### Facts available to `when`, `of` and `assert`
+`requests` (count at the model), `renders`, `ok`, `value` (repr string), `error` (message),
+`error_type`, `error_line`, `error_code`, `stdout`, `models`, and per request `i`:
+`user(i)` (last user message text), `messages(i)`, `system(i)` (instruction part ids),
+`system_text(i)`, `schema(i)` (dict or None), `schema_text(i)`, `tools(i)` (tool names).
+Plus `len`, `any`, `all`, `sorted`.
+
+## Rules (each one comes from a probe; see research/BRIEF.md §4.1)
+1. **Name the mode in every program**: `> adapter: pydantic` (direct) or `> agent: pydantic`.
+2. **Use `provider/model` ids only** (`openai/gpt-6-luna`, `anthropic/claude-sonnet-5-5`). Never
+   `> model: test`.
+3. **Assert only on text Kedi owns**: `<TemplateInstructions>`, the user text, instruction part
+   ids, schemas, Kedi's error messages. Never on the framework's framing (`final_result`, tool
+   return wording).
+4. **Deterministic reveals only**: no elapsed time, no call order, no counts of a run cut short.
+5. **One change per variant.** If a variant needs two edits to make one idea work (a new
+   line and its use), that is fine; two ideas are not.
+6. **Do not quote known defects** (research/BRIEF.md §7, U1-U16) in prose or assertions, e.g.
+   the `~Type` stub description.
+7. **Quote YAML strings that contain `: `** (`label: "Add `> retries: 1`"`), or the file will
+   not parse.
+8. **Prose**: plain, specific, active voice, sentence case. Explain *why* Kedi does it. No
+   em dashes in prose. Inline code with backticks.
+
+## Credits
+The predict-then-reveal pattern and the "change one thing" method follow Pydantic's AI
+harness engineering course (MIT, © Pydantic Services Inc.); the code and prose here are our
+own. See NOTICE.

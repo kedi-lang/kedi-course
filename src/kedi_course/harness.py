@@ -1,0 +1,260 @@
+"""Run a Kedi program offline and record what the model sees.
+
+Programs run as ``kedi FILE`` runs them: Kedi's model resolution hands every model id to a
+scripted ``FunctionModel``, so the program's own ``> adapter:`` / ``> agent:`` lines decide the
+mode. Nothing leaves the machine and no key is read.
+
+What is recorded is Kedi's: the instruction parts it renders, the messages as the model receives
+them (attachments included), the tools it offers and the output schema it asks for, then the
+program's value or its exact error. Requests are counted at the model, not where Kedi renders
+them: a retry or a fallback sends again without rendering again.
+
+The scripted answers come from the lab: one per model request, in order. A request past the
+script gets a schema-valid synthetic answer, and the result says so.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import io
+import json
+import re
+import threading
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.messages import (
+    BinaryContent,
+    ModelRequest,
+    ModelResponse,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from kedi.agent_adapter.model_resolution import pydantic_model_resolution
+
+# Kedi does not export a request observer yet; the one private import lives here.
+from kedi.agent_adapter.request.context import observe_requests
+from kedi.lang import compile_program, parse_program
+
+
+@dataclass
+class _Recording:
+    events: list[tuple[str, Any]] = field(default_factory=list)  # ("render", r) / ("call", c)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    synthetic: bool = False
+
+
+def _display_model(name: str) -> str:
+    """``openai-chat:gpt-6-luna`` as the program wrote it: ``openai/gpt-6-luna``."""
+
+    provider, _, model = name.partition(":")
+    return f"{provider.split('-')[0]}/{model}" if model else name
+
+
+def _sample(schema: dict[str, Any], defs: dict[str, Any] | None = None) -> Any:
+    """A value valid against ``schema``: the synthetic answer for an unscripted request."""
+
+    defs = defs if defs is not None else schema.get("$defs", {})
+    if "$ref" in schema:
+        return _sample(defs[schema["$ref"].split("/")[-1]], defs)
+    if "enum" in schema:
+        return schema["enum"][0]
+    if "const" in schema:
+        return schema["const"]
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            return _sample(schema[key][0], defs)
+    kind = schema.get("type")
+    if kind == "object":
+        properties = schema.get("properties", {})
+        required = schema.get("required", list(properties))
+        return {name: _sample(value, defs) for name, value in properties.items() if name in required}
+    if kind == "array":
+        return [_sample(schema.get("items", {}), defs)]
+    return {"integer": 3, "number": 1.5, "boolean": True, "null": None}.get(kind, "text")
+
+
+def _answer(spec: Any, info: AgentInfo, recording: _Recording) -> ModelResponse:
+    """The model's response for one scripted answer.
+
+    ``{text: ...}`` answers in text; ``{tool: name, args: {...}}`` calls one of the program's
+    tools; ``{fail: 503}`` fails the request with that HTTP status; anything else is the
+    structured answer (a typed value, or a mapping of template fields)."""
+
+    if spec is None:
+        recording.synthetic = True
+        if info.output_tools:
+            tool = info.output_tools[0]
+            return ModelResponse(parts=[ToolCallPart(tool.name, _sample(tool.parameters_json_schema))])
+        return ModelResponse(parts=[TextPart("A synthetic answer.")])
+    if isinstance(spec, dict) and set(spec) == {"fail"}:
+        raise ModelHTTPError(int(spec["fail"]), "scripted-model", body="scripted failure")
+    if isinstance(spec, dict) and set(spec) == {"text"}:
+        return ModelResponse(parts=[TextPart(str(spec["text"]))])
+    if isinstance(spec, dict) and set(spec) <= {"tool", "args"} and "tool" in spec:
+        return ModelResponse(parts=[ToolCallPart(spec["tool"], spec.get("args") or {})])
+    if not info.output_tools:
+        return ModelResponse(parts=[TextPart(spec if isinstance(spec, str) else json.dumps(spec))])
+    tool = info.output_tools[0]
+    properties = list(tool.parameters_json_schema.get("properties", {}))
+    # A template's fields travel as themselves; a single field or a typed value takes the bare
+    # answer ({"response": value} for a typed ask).
+    if isinstance(spec, dict) and spec and set(spec) <= set(properties):
+        args = spec
+    elif len(properties) == 1:
+        args = {properties[0]: spec}
+    else:
+        args = {"response": spec}
+    return ModelResponse(parts=[ToolCallPart(tool.name, args)])
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    pieces = []
+    for item in content:
+        if isinstance(item, str):
+            pieces.append(item)
+        elif isinstance(item, BinaryContent):
+            pieces.append(f"[{item.media_type}, {len(item.data)} bytes]")
+        else:
+            pieces.append(f"[{type(item).__name__}]")
+    return "".join(pieces)
+
+
+def _messages(messages: list[Any], output_tools: set[str]) -> list[dict[str, Any]]:
+    """The conversation as the model receives it, in Kedi's terms: the framework's own output
+    tool shows as the answer it carried, not as a tool."""
+
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        if isinstance(message, ModelRequest):
+            for part in message.parts:
+                if isinstance(part, UserPromptPart):
+                    out.append({"role": "user", "text": _content_text(part.content)})
+                elif isinstance(part, ToolReturnPart) and part.tool_name in output_tools:
+                    # Kedi's correction after an answer that did not validate; the framework
+                    # carries it as the output tool's return, which is its framing, not Kedi's.
+                    if "did not validate" in str(part.content):
+                        out.append({"role": "correction", "text": str(part.content)})
+                elif isinstance(part, ToolReturnPart):
+                    out.append({"role": "tool", "name": part.tool_name, "text": str(part.content)})
+                elif isinstance(part, RetryPromptPart):
+                    text = part.content if isinstance(part.content, str) else json.dumps(part.content, default=str)
+                    out.append({"role": "correction", "text": text})
+        elif isinstance(message, ModelResponse):
+            for part in message.parts:
+                if isinstance(part, TextPart):
+                    out.append({"role": "model", "text": part.content})
+                elif isinstance(part, ToolCallPart):
+                    args = part.args if isinstance(part.args, dict) else json.loads(part.args or "{}")
+                    if part.tool_name in output_tools:
+                        out.append({"role": "model", "text": json.dumps(args.get("response", args))})
+                    else:
+                        out.append({"role": "tool call", "name": part.tool_name, "text": json.dumps(args)})
+    return out
+
+
+_LINE = re.compile(r'line (\d+)')
+
+
+def _error(exc: BaseException) -> dict[str, Any]:
+    """The error a reader sees: its type, its message, and the program line it points at."""
+
+    text = str(exc)
+    kind = type(exc).__name__
+    message = text
+    if "Kedi error:" in text:
+        tail = text.split("Kedi error:", 1)[1].strip().splitlines()
+        kind, message = tail[0].strip(), "\n".join(line.strip() for line in tail[1:]).strip()
+    diagnostics = getattr(exc, "diagnostics", None)
+    if diagnostics:  # A parse error: Kedi's own diagnostic, with its code and line.
+        first = diagnostics[0]
+        return {"type": kind, "message": first.message, "line": first.span.start_line, "code": first.code}
+    lines = [int(found) for found in _LINE.findall(text)]
+    return {"type": kind, "message": message, "line": lines[-1] if lines else None}
+
+
+def run(source: str, answers: list[Any] | None = None, *, cwd: str | None = None) -> dict[str, Any]:
+    """Run ``source`` with the scripted ``answers`` and return what happened, as JSON-ready data."""
+
+    recording = _Recording()
+    script = list(answers or [])
+
+    def resolver(name: str) -> FunctionModel:
+        def respond(messages: list[Any], info: AgentInfo) -> ModelResponse:
+            with recording.lock:
+                index = sum(1 for kind, _ in recording.events if kind == "call")
+                recording.events.append(("call", (name, list(messages), info)))
+            return _answer(script[index] if index < len(script) else None, info, recording)
+
+        return FunctionModel(respond, model_name=name)
+
+    def rendered(request: Any) -> None:
+        with recording.lock:
+            recording.events.append(("render", request))
+
+    stdout = io.StringIO()
+    outcome: dict[str, Any]
+    runtime = None
+    with pydantic_model_resolution(resolver), contextlib.redirect_stdout(stdout):
+        try:
+            with contextlib.chdir(cwd) if cwd else contextlib.nullcontext():
+                runtime = compile_program(parse_program(source))
+                with observe_requests(rendered):
+                    value = runtime.run_main()
+            outcome = {"kind": "value", "value": _show(value)}
+        except BaseException as exc:  # noqa: BLE001 - the error is the lab's reveal.
+            outcome = {"kind": "error", **_error(exc)}
+        finally:
+            if runtime is not None:
+                with contextlib.suppress(Exception):
+                    asyncio.run(runtime.aclose())
+    return _facts(recording, outcome, stdout.getvalue())
+
+
+def _show(value: Any) -> str | None:
+    return None if value is None else repr(value)
+
+
+def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[str, Any]:
+    requests: list[dict[str, Any]] = []
+    render: Any = None
+    renders = 0
+    for kind, item in recording.events:
+        if kind == "render":
+            render, renders = item, renders + 1
+            continue
+        name, messages, info = item
+        output_tools = {tool.name for tool in info.output_tools}
+        schema = render.output_json_schema if render is not None else None
+        requests.append(
+            {
+                "model": _display_model(name),
+                "kind": f"{render.prompt_kind}/{render.call_kind}" if render is not None else None,
+                "system": [
+                    {"part": part.identity, "text": str(part.content)}
+                    for part in (render.instruction_parts if render is not None else [])
+                ],
+                "messages": _messages(messages, output_tools),
+                "tools": [
+                    {"name": tool.name, "description": tool.description or ""}
+                    for tool in info.function_tools
+                ],
+                "schema": schema,
+            }
+        )
+    return {
+        "outcome": outcome,
+        "requests": requests,
+        "renders": renders,
+        "stdout": stdout,
+        "synthetic": recording.synthetic,
+    }

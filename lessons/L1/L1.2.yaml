@@ -1,0 +1,56 @@
+id: L1.2
+title: "Where does `: int` go?"
+intro: |
+  `[year: int]` asks for a whole number. The model only ever reads text and a schema. Where
+  does the `int` end up?
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  >> Spirited Away was directed by [director: str] and released in [year: int].
+  = `(director, year)`
+answers:
+  - {director: Hayao Miyazaki, year: 2001}
+predict:
+  kind: choice
+  question: Does the word `int` appear in the text the model reads?
+  choices:
+    - text: "Yes, the template keeps `[year: int]`."
+      when: "'year: int' in user(0)"
+    - text: No. The text says `[year]`; the type is in the answer schema.
+      when: "'year: int' not in user(0) and '\"integer\"' in schema_text(0)"
+  explain: |
+    The sentence shows `[year]`. The type goes to the schema the answer must fit:
+    `"year": {"title": "Year", "type": "integer"}`. If the answer does not fit, Kedi does not
+    accept it.
+assert:
+  - "'[year]' in user(0)"
+  - "schema(0)['properties']['year']['type'] == 'integer'"
+variants:
+  - id: described
+    label: Describe the field with `Annotated`
+    edits:
+      - find: "[director: str]"
+        replace: "[director: Annotated[str, \"Full name as credited\"]]"
+    explain: The description lands in the schema, next to the type. The sentence still reads `[director]`.
+    assert: ["schema(0)['properties']['director']['description'] == 'Full name as credited'", "'Full name as credited' not in user(0)"]
+  - id: untyped
+    label: Drop the type from `[year]`
+    edits:
+      - find: "[year: int]"
+        replace: "[year]"
+    answers:
+      - {director: Hayao Miyazaki, year: "2001"}
+    explain: A field without a type is text, so the schema asks for a string and the value is `'2001'`, not `2001`.
+    assert: ["schema(0)['properties']['year']['type'] == 'string'"]
+  - id: list
+    label: Ask for a list instead
+    edits:
+      - find: "and released in [year: int]."
+        replace: "and voiced by [cast: list[str]]."
+      - find: "= `(director, year)`"
+        replace: "= `(director, cast)`"
+    answers:
+      - {director: Hayao Miyazaki, cast: [Rumi Hiiragi, Miyu Irino]}
+    explain: The schema now asks for an array of strings. The text the model reads still just says `[cast]`.
+    assert: ["schema(0)['properties']['cast']['type'] == 'array'"]
+takeaway: Types and descriptions shape the schema, and the schema decides what Kedi accepts. The sentence only names the fields.

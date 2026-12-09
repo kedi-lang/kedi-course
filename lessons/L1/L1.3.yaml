@@ -1,0 +1,68 @@
+id: L1.3
+title: Five ways to ask
+intro: |
+  Kedi has several ways to ask a model for something. They do not all send the same request.
+  Start with a typed ask: `[count: int] <<` puts the whole answer into `count`.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  [count: int] << How many sides has a triangle?
+  = `count`
+answers:
+  - 3
+predict:
+  kind: choice
+  question: Which instruction parts does Kedi send with this request?
+  choices:
+    - text: None. The prompt is the whole message.
+      when: "system(0) == []"
+    - text: Kedi's template instructions.
+      when: "system(0) == ['template.instructions']"
+    - text: Template and claim instructions.
+      when: "len(system(0)) == 2"
+  explain: |
+    `<<` is a raw ask: the text after it is the message, as written. The type still matters, but
+    only in the schema: `{"type": "integer"}`.
+assert:
+  - "user(0) == 'How many sides has a triangle?'"
+  - "schema(0)['type'] == 'integer'"
+variants:
+  - id: template
+    label: Ask with a `>>` template instead
+    edits:
+      - find: "[count: int] << How many sides has a triangle?"
+        replace: ">> A triangle has [count: int] sides."
+    explain: A template with a field brings Kedi's template instructions, and the message becomes a field list plus the template string.
+    assert: ["system(0) == ['template.instructions']"]
+  - id: text
+    label: Drop the type
+    edits:
+      - find: "[count: int] <<"
+        replace: "[count] <<"
+    answers:
+      - {text: "Three."}
+    explain: An untyped raw ask wants plain text, so there is no schema at all and `count` is the model's words.
+    assert: ["schema(0) is None", "value == \"'Three.'\""]
+  - id: no-capture
+    label: Ask without keeping the answer
+    edits:
+      - find: "[count: int] << How many sides has a triangle?"
+        replace: ">> How many sides has a triangle?"
+      - find: "= `count`"
+        replace: "= done"
+    answers:
+      - {text: "Three."}
+    explain: A `>>` row with no field is still sent, as plain text with no schema, and the answer is discarded.
+    assert: ["requests == 1", "schema(0) is None"]
+  - id: report
+    label: Ask for a whole record
+    edits:
+      - find: "[count: int] << How many sides has a triangle?"
+        replace: "~Shape(name, sides: int)\n[shape: Shape] << Describe a triangle."
+      - find: "= `count`"
+        replace: "= `shape.sides`"
+    answers:
+      - {name: triangle, sides: 3}
+    explain: A typed ask for a `~Shape` sends the record's schema; the message is still just your text.
+    assert: ["schema(0)['properties']['sides']['type'] == 'integer'", "system(0) == []"]
+takeaway: '`<<` sends your words as they are; `>>` with fields sends Kedi''s template contract. The type decides the schema either way.'

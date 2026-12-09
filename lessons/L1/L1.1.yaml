@@ -1,0 +1,70 @@
+id: L1.1
+title: One block or two?
+intro: |
+  A `>>` row is a template. The words in square brackets are fields the model fills in;
+  everything else is fixed text. What does Kedi send for it?
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  >> Spirited Away was directed by [director: str] and released in [year: int].
+  = `(director, year)`
+answers:
+  - {director: Hayao Miyazaki, year: 2001}
+predict:
+  kind: choice
+  question: How many requests does this program send, and how does the message the model reads begin?
+  choices:
+    - text: One request that begins with the sentence.
+      when: "requests == 1 and user(0).startswith('Spirited')"
+    - text: One request that begins with something else.
+      when: "requests == 1 and not user(0).startswith('Spirited')"
+      why: Kedi puts the list of fields to fill before the template string.
+    - text: Two requests, one per field.
+      when: "requests == 2"
+  explain: |
+    One template, one request. The model reads a field list first, then the template with each
+    field reduced to its name: `[director]`, `[year]`. Its answer is the values, not the finished
+    sentence.
+assert:
+  - "requests == 1"
+  - "system(0) == ['template.instructions']"
+  - "user(0).startswith('Fields to be substituted')"
+  - "'Spirited Away was directed by [director] and released in [year].' in user(0)"
+variants:
+  - id: continuation
+    label: Move the year to a row of its own
+    edits:
+      - find: " and released in [year: int]."
+        replace: ".\nIt was released in [year: int]."
+    explain: A row under `>>` belongs to the same template, so it is still one request; the rows are joined with a newline.
+    assert: ["requests == 1"]
+  - id: two-blocks
+    label: Start that row with `>>`
+    edits:
+      - find: " and released in [year: int]."
+        replace: ".\n>> It was released in [year: int]."
+    answers:
+      - {director: Hayao Miyazaki}
+      - {year: 2001}
+    explain: Every `>>` starts a template of its own, so two requests, each with its own field list.
+    assert: ["requests == 2"]
+  - id: forward-read
+    label: Use the director's name in the same template
+    edits:
+      - find: " and released in [year: int]."
+        replace: ".\n<director> released it in [year: int]."
+    explain: |
+      Nothing is sent. A row under `>>` is part of the same prompt, so it cannot read a field
+      that prompt has not answered yet; Kedi refuses the program before it runs.
+    assert: ["requests == 0", "error_type == 'KediParseError'"]
+  - id: read-after
+    label: Use it in a second template
+    edits:
+      - find: " and released in [year: int]."
+        replace: ".\n>> <director> released it in [year: int]."
+    answers:
+      - {director: Hayao Miyazaki}
+      - {year: 2001}
+    explain: In a new `>>` block the first answer is known, so the second request reads `Hayao Miyazaki released it in [year].`
+    assert: ["requests == 2", "'Hayao Miyazaki released it in [year].' in user(1)"]
+takeaway: One `>>` block is one request. The model fills in fields; it never sees your type annotations in the sentence.

@@ -1,0 +1,7 @@
+Kedi course
+Copyright 2026 the Kedi authors. Licensed under the Apache License, Version 2.0.
+
+The course's predict-then-reveal cards and its "change one thing" method follow the design of
+Pydantic's AI harness engineering course (https://github.com/DouweM/ai-harness-course),
+MIT License, Copyright (c) Pydantic Services Inc. 2026 to present. The code, prose and labs in
+this repository are our own.
