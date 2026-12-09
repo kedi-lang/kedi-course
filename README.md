@@ -8,7 +8,8 @@ Every result was computed offline by Kedi itself with a scripted model: no key, 
 
 ## Read it
 
-Open `site/index.html` in a browser. Nothing is fetched from the network.
+Online: <https://kedi-lang.github.io/kedi-course/>. Or open `site/index.html` in a browser;
+nothing is fetched from the network.
 
 ## Build it
 

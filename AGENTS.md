@@ -26,11 +26,10 @@ lessons/L<n>/lesson.yaml   the lesson: title, summary, intro, lab order, reverse
 lessons/L<n>/L<n>.<k>.yaml one lab
 src/kedi_course/           harness (runs programs), build (labs to pages), cli
 web/                       the site's own files: course.js (helpers, derived questions, the page),
-                           course.css, fonts/, the logo; copied into site/assets/
+                           course.css, fonts/ (with their licence), the logo; copied into site/assets/
                            home.yaml: the home page (header links, the lab that runs on it,
                            the questions and the lab each opens); read by the build
 site/                      generated; commit it with the sources
-research/                  the research the labs come from (BRIEF.md, probes/)
 ```
 
 ## A lesson (`lesson.yaml`)
@@ -197,7 +196,7 @@ What the build does for you:
 - Labels, titles, choice texts and order labels are inline markdown, escaped: quote `<x>` and
   `<<x>>` freely inside backticks; use double backticks for code that contains a backtick.
 
-## Rules (each one comes from a probe; see research/BRIEF.md §4.1)
+## Rules (each one comes from a probe of Kedi)
 1. **Name the mode in every program**: `> adapter: pydantic` (direct) or `> agent: pydantic`.
 2. **Use `provider/model` ids only** (`openai/gpt-6-luna`, `anthropic/claude-sonnet-5-5`). Never
    `> model: test`.
