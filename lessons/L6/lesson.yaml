@@ -21,7 +21,7 @@ reverse:
   explain: |
     The call was denied for want of a policy, so no `> approval:` line was added and the tool is
     still `mutating`. The denial failed the statement instead of going back to the model, and the
-    answer as sent carries `kedi_tool_calls`. That is direct mode: Kedi checks the calls in the
+    answer's schema carries `kedi_tool_calls`. That is direct mode: Kedi checks the calls in the
     model's only answer, so no later request exists to report the denial in.
 outro: |
   In direct mode a tool runs after the model's last word: its result can go into the program

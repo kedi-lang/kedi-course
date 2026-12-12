@@ -42,14 +42,14 @@ variants:
       - find: "[n: int] = <count>"
         replace: "[n: int] = `count`"
     explain: |
-      Backticks pass the value itself, so the program is accepted: the prompt goes out and the
-      status is shown. But that value is the text `"5"`, and Kedi does not convert it, so the
-      `[n: int]` line fails when it runs (Kedi's message names no line): `Annotation type
-      mismatch: got str value`.
+      Still refused before anything is sent. Backticks pass the value itself, but Kedi knows
+      that value: `count` was bound by `[count] = 5` without a type, so it holds the text `5`.
+      Kedi does not convert it, and says where the type belongs instead: at the binding, as in
+      ``[count: int] = `5` ``.
     assert:
-      - "requests == 1"
-      - "stdout == 'Five tickets are open.\\n'"
-      - "error == 'Annotation type mismatch: got str value'"
+      - "requests == 0"
+      - "error_code == 'K-TEXT-INIT' and error_line == 6"
+      - "error.startswith('`count` is text (bound by [count] = ... without a type)')"
   - id: untyped
     label: "Drop the annotation: `[n] = <count>`"
     edits:

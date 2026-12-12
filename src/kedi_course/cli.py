@@ -26,8 +26,6 @@ def _panel(facts: dict) -> str:
             lines.append(f"  tool offered: {tool['name']}: {tool['description']}")
         if request["schema"] is not None:
             lines.append(f"  output schema: {json.dumps(request['schema'])}")
-        if request["answer_schema"] is not None:
-            lines.append(f"  the answer as sent: {json.dumps(request['answer_schema'])}")
         if request["answer"] is not None:
             lines.append(f"  its answer (scripted): {json.dumps(request['answer'])}")
     outcome = facts["outcome"]

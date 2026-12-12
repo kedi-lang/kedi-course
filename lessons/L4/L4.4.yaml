@@ -37,14 +37,14 @@ predict:
     every program. Your instructions follow it. The sentence you wrote, with `Rome` in place
     of `<city>`, is not an instruction at all: it travels in the user message, after both.
 
-    So request 2 repeats request 1's answer schema and its whole system text, 1,296 of its
-    1,445 characters, and a provider's cache can reuse that start. A template called with
+    So request 2 repeats request 1's answer schema and its whole system text, 1,110 of its
+    1,259 characters, and a provider's cache can reuse that start. A template called with
     many inputs keeps your instructions inside the part that repeats.
 assert:
   - "requests == 2"
   - "system(0) == ['template.instructions', 'profile.instructions'] and system(1) == system(0)"
   - "system_text(0) == system_text(1) and size(0, 'system') == 992 and size(0, 'system') - 54 == 938"
-  - "kept(1) == 1296 and size(1) == 1445 and stops(1) == 'messages'"
+  - "kept(1) == 1110 and size(1) == 1259 and stops(1) == 'messages'"
   - "'through Paris is [river].' in user(0) and 'through Rome is [river].' in user(1)"
 variants:
   - id: in-instructions

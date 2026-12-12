@@ -22,10 +22,11 @@ predict:
       when: "len(system(0)) == 2"
   explain: |
     `<<` is a raw ask: the text after it is the message, as written. The type still matters, but
-    only in the schema: `{"type": "integer"}`.
+    only in the schema. A structured answer must be a JSON object, so Kedi puts the integer in
+    one property, `response`, and takes it back out of the answer: `count` is `3`.
 assert:
   - "user(0) == 'How many sides has a triangle?'"
-  - "schema(0)['type'] == 'integer'"
+  - "schema(0)['properties'] == {'response': {'type': 'integer'}}"
 variants:
   - id: template
     label: Ask with a `>>` template instead
@@ -62,11 +63,11 @@ variants:
     answers:
       - [3]
     explain: |
-      The schema is the type itself, now an array of integers, and the message is still your
-      question as written, so the answer must be a list such as `[3]`. A raw ask never wraps
-      its type in an object with one property per field, as a template does.
+      The `response` property is now an array of integers, and the message is still your
+      question as written, so the answer must hold a list such as `[3]`. A raw ask has one
+      property whatever its type; a template has one property per field.
     assert:
-      - "schema(0) == {'items': {'type': 'integer'}, 'type': 'array'}"
+      - "schema(0)['properties'] == {'response': {'items': {'type': 'integer'}, 'type': 'array'}}"
       - "system(0) == []"
       - "user(0) == 'How many sides has a triangle?'"
       - "value == '[3]'"

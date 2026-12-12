@@ -52,13 +52,13 @@ variants:
       - {weather: "Mild and dry, most likely."}
     explain: |
       Now the model fills the field itself, so `weather` is its guess, a string. `get_weather` is
-      still offered, as in lab L6.1, through `kedi_tool_calls` in the answer as sent. But no
+      still offered, as in lab L6.1, through `kedi_tool_calls` in the answer's schema. But no
       field holds its result: the line about tool fields is gone from the message, and the
       editor warns (`K-DIRECT-TOOL-RESULT`).
     assert:
       - "value == \"'Mild and dry, most likely.'\""
       - "'Fields a tool fills' not in user(0)"
-      - "'kedi_tool_calls' in answer_schema(0)['properties']"
+      - "'kedi_tool_calls' in schema(0)['properties']"
       - "warnings == ['K-DIRECT-TOOL-RESULT']"
       - "schema(0)['properties']['weather']['type'] == 'string'"
   - id: agent

@@ -112,45 +112,20 @@ def _error_body(spec: dict[str, Any], model: str) -> Any:
 
 
 # Known defects of Kedi (kedi-lang/kedi#383) that would otherwise show in every request. The
-# course teaches the intended behaviour, so these are shown as they will be once fixed. Each
-# rule counts its uses: a full build fails on a rule that no longer finds anything, so a rule
-# leaves with the defect.
-_STUB_DESCRIPTION = "This stub is generated for Python introspection."
-_RETURNS_SUFFIX = re.compile(r"\s*Returns `[^`]+` instance\.$")
+# course teaches the intended behaviour, so a rule shows its defect as it will be once fixed
+# (while `_intended` is set) and counts its uses in SHOWN_FIXED: a full build fails on a rule
+# that no longer finds anything, so a rule leaves with the defect. Kedi 0.2.5 fixed the four
+# this held (a `~Type` stub description, the "Returns `T` instance." suffix, RuntimeError in an
+# error header, a child's artifact contract in its profile part).
 SHOWN_FIXED: collections.Counter[str] = collections.Counter()
 _intended = False  # Set for the length of one run: the build shows the intended form, `run FILE` what Kedi sends.
-FIXED_RULES = {
-    "stub description": "a `~Type` schema carries a stub docstring as its description",
-    "returns suffix": "a procedure tool's description ends with \"Returns `T` instance.\"",
-    "error class": "an error header names RuntimeError in place of the error's class",
-    "child artifact part": "a task child's artifact contract sits inside its profile part",
-}
+FIXED_RULES: dict[str, str] = {}
 
 
 def _description(value: str) -> str | None:
-    """A schema or tool description as intended: None when nothing of it is the author's."""
+    """A schema or tool description: None when it is empty."""
 
-    if not _intended:
-        return value or None
-    if value == _STUB_DESCRIPTION:
-        SHOWN_FIXED["stub description"] += 1
-        return None
-    cut = _RETURNS_SUFFIX.sub("", value)
-    if cut != value:
-        SHOWN_FIXED["returns suffix"] += 1
-    return cut or None
-
-
-_RETURNS_IN_JSON = re.compile(r"\s*Returns `[^`\"]+` instance\.(?=\")")
-
-
-def _result_as_intended(text: str) -> str:
-    """A tool result that quotes a tool's description (code mode's ``get_tool_schema``)."""
-
-    cut = _RETURNS_IN_JSON.sub("", text) if _intended else text
-    if cut != text:
-        SHOWN_FIXED["returns suffix"] += 1
-    return cut
+    return value or None
 
 
 def _as_intended(schema: Any) -> Any:
@@ -306,7 +281,7 @@ def _messages(messages: list[Any], output_tools: set[str]) -> list[dict[str, Any
                     else:
                         out.append({"role": "correction", "text": json.dumps(part.content, indent=2), "by": FRAMEWORK})
                 elif isinstance(part, ToolReturnPart):  # As the model receives it: JSON for values.
-                    out.append({"role": "tool", "name": part.tool_name, "text": _result_as_intended(part.model_response_str())})
+                    out.append({"role": "tool", "name": part.tool_name, "text": part.model_response_str()})
                 elif isinstance(part, RetryPromptPart):
                     out.append({"role": "correction", "text": part.model_response(), "by": FRAMEWORK})
         elif isinstance(message, ModelResponse):
@@ -339,11 +314,7 @@ def _error(exc: BaseException) -> dict[str, Any]:
     for header in ("Inline Python error:", "Kedi error:"):
         if header in text:
             tail = text.split(header, 1)[1].strip().splitlines()
-            named, message = tail[0].strip(), "\n".join(line.strip() for line in tail[1:]).strip()
-            if _intended and named == "RuntimeError" and kind != "RuntimeError" and not kind.endswith("ExecutionError"):
-                SHOWN_FIXED["error class"] += 1  # The error's own class, as the header should say.
-            else:
-                kind = named
+            kind, message = tail[0].strip(), "\n".join(line.strip() for line in tail[1:]).strip()
             break
     lines = _SOURCE_LINE.findall(text) or _ANY_LINE.findall(text)
     return {"type": kind, "message": message, "line": int(lines[-1]) if lines else None}
@@ -526,51 +497,9 @@ def _render_for(renders: list[Any], messages: list[dict[str, Any]]) -> Any:
 
 
 def _instruction_parts(parts: list[Any]) -> list[dict[str, str]]:
-    """The instruction parts of a request, the artifact contract always a part of its own."""
+    """The instruction parts of a request, by their ids."""
 
-    out = []
-    for part in parts:
-        text = str(part.content)
-        cut = text.find("<ArtifactInstructions>")
-        if _intended and part.identity == "profile.instructions" and cut >= 0:
-            SHOWN_FIXED["child artifact part"] += 1
-            if text[:cut].strip():
-                out.append({"part": part.identity, "text": text[:cut].rstrip()})
-            out.append({"part": "artifacts.instructions", "text": text[cut:]})
-        else:
-            out.append({"part": part.identity, "text": text})
-    return out
-
-
-def _answer_schema(info: AgentInfo, schema: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The answer's schema as the model receives it, when Kedi adds fields to the one it
-    rendered (``kedi_tool_calls`` in direct mode, a tool capture's arguments in place of the
-    field)."""
-
-    if not info.output_tools:
-        return None
-    delivered = info.output_tools[0].parameters_json_schema
-    sent = delivered.get("properties", {})
-    rendered = (schema or {}).get("properties", {})
-    if set(sent) <= {"response"}:
-        return None  # A typed value travels wrapped; the schema is Kedi's as rendered.
-    changed = set(sent) != set(rendered) or any(_shape(sent[key]) != _shape(rendered[key]) for key in sent)
-    return delivered if changed else None
-
-
-_SHAPE_KEYS = {"type", "properties", "items", "anyOf", "oneOf", "required", "$ref", "enum", "const"}
-
-
-def _shape(schema: Any) -> Any:
-    """A schema's shape (fields and types), for comparison only. Titles, descriptions and
-    constraints are left out: a provider's schema transform moves them around (``maxLength``
-    into the description, for one), and that is the framework's lowering, not Kedi's."""
-
-    if isinstance(schema, dict):
-        return {key: _shape(value) for key, value in schema.items() if key in _SHAPE_KEYS}
-    if isinstance(schema, list):
-        return [_shape(item) for item in schema]
-    return schema
+    return [{"part": part.identity, "text": str(part.content)} for part in parts]
 
 
 def _scripted(spec: Any, model: str) -> Any:
@@ -622,7 +551,6 @@ def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[
                     for tool in info.function_tools
                 ],
                 "schema": _as_intended(schema),
-                "answer_schema": _as_intended(_answer_schema(info, schema)),
                 "answer": _scripted(spec, name),
                 "group": group,
             }
@@ -647,10 +575,9 @@ def _blocks(request: dict[str, Any]) -> list[tuple[str, str, int]]:
     after it reusable."""
 
     size = request["size"]
-    answer_schema = request["answer_schema"] or request["schema"]
     head = [
         ("tools", _compact(request["tools"]), size["tools"]),
-        ("answer schema", _compact(answer_schema), size["schema"]),
+        ("answer schema", _compact(request["schema"]), size["schema"]),
         *(("instructions", part["part"] + "\n" + part["text"], len(part["text"])) for part in request["system"]),
     ]
     return head + [
@@ -675,11 +602,10 @@ def _measure(requests: list[dict[str, Any]]) -> None:
     format."""
 
     for request in requests:
-        answer_schema = request["answer_schema"] or request["schema"]
         sizes = {
             "system": sum(len(part["text"]) for part in request["system"]),
             "tools": sum(len(_compact(tool)) for tool in request["tools"]),
-            "schema": len(_compact(answer_schema)) if answer_schema else 0,
+            "schema": len(_compact(request["schema"])) if request["schema"] else 0,
             "messages": sum(len(message["text"]) for message in request["messages"]),
         }
         request["size"] = {**sizes, "total": sum(sizes.values())}

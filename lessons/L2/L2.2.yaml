@@ -58,12 +58,13 @@ variants:
       Now the condition is a claim. Kedi fills in its values as it does in a template: Python
       runs first, so the user message says `Claim: true`. The request is not a template
       request, though: its only instruction part is Kedi's claim instructions, and its schema
-      asks for a boolean. The branch is the same, but a request was spent on judging the word `true`.
+      asks for one boolean, `response`. The branch is the same, but a request was spent on judging
+      the word `true`.
     assert:
       - "requests == 1"
       - "system(0) == ['runtime.claim']"
       - "user(0) == 'Claim: true'"
-      - "schema(0)['type'] == 'boolean'"
+      - "schema(0)['properties']['response']['type'] == 'boolean'"
       - "value == \"'Ankara is a major city.'\""
   - id: prose
     label: Write the condition as a sentence

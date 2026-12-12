@@ -128,9 +128,9 @@ variants:
         replace: "= `review.output`"
     explain: |
       The program reaches its end with the summarizer's task never awaited, and Kedi does not
-      let a child's work go unobserved: the run fails with `Subagent task 'id-1' was not awaited`
-      (`id-1` stands in for the task's random id), and the reviewer's list is lost with it. To
-      wait for a task without keeping its result, write `> await: summary_job`.
+      let a child's work go unobserved: the run fails, naming the task and the line that started
+      it, `summary_job` on line 20, and the reviewer's list is lost with it. To wait for a task
+      without keeping its result, write `> await: summary_job`.
     assert:
-      - "error == \"Subagent task 'id-1' was not awaited\""
+      - "error.startswith(\"Subagent task 'summary_job' (line 20) was not awaited\")"
 takeaway: A child sees its own profile and what its task prompt names. The parent's variables, instructions and conversation stay with the parent.
