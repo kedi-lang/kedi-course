@@ -210,8 +210,6 @@ class Facts:
             "tools": lambda i=0: [tool["name"] for tool in request(i)["tools"]],
             "tool_text": lambda i, name: _tool(request(i), name)["description"],
             "tool_schema": lambda i, name: _tool(request(i), name)["parameters"],
-            "answer_schema": lambda i=0: request(i)["answer_schema"],
-            "answer_schema_text": lambda i=0: json.dumps(request(i)["answer_schema"]),
             "users": lambda: [
                 m["text"] for r in requests for m in r["messages"] if m["role"] == "user"
             ],

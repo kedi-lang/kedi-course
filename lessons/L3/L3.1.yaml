@@ -3,7 +3,7 @@ title: The answer does not fit
 intro: |
   This is the typed ask from L1: `[count: int]` wants a whole number. This time the model
   answers `three` the first time, and `3` if it is asked again. `three` is a word, not a
-  number, so it does not fit the schema `{"type": "integer"}`. What does Kedi do with it?
+  number, so it does not fit the integer the schema asks for. What does Kedi do with it?
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -72,7 +72,7 @@ variants:
       fit it.
     assert:
       - "requests == 1"
-      - "schema(0) == {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}"
+      - "schema(0)['properties'] == {'response': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}}"
       - "value == \"'three'\""
       - "warnings == []"
   - id: after

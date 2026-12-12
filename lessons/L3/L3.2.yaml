@@ -32,7 +32,7 @@ predict:
     `"minimum": 0` and `"maximum": 2` in the schema, but a schema only asks; the check is what
     holds.
 assert:
-  - "schema(0) == {'type': 'number', 'minimum': 0, 'maximum': 2}"
+  - "schema(0)['properties']['response'] == {'type': 'number', 'minimum': 0, 'maximum': 2}"
   - "error_type == 'DirectRetriesExhausted'"
   - "error.startswith(\"The model's answer did not validate after 1 attempt\")"
   - "\"Its last answer: {'response': 5}\" in error"
@@ -47,7 +47,7 @@ variants:
       and the validator's report now says 5 is not one of them. A `Literal` is the tightest
       contract: only the values you list fit.
     assert:
-      - "schema(0) == {'enum': [0, 1, 2], 'type': 'integer'}"
+      - "schema(0)['properties']['response'] == {'enum': [0, 1, 2], 'type': 'integer'}"
       - "error_type == 'DirectRetriesExhausted'"
       - "error.startswith(\"The model's answer did not validate after 1 attempt\")"
   - id: no-bounds
@@ -60,7 +60,7 @@ variants:
       limits the range, so the bounds alone rejected the answer in the base program.
     assert:
       - "ok and value == '5.0'"
-      - "schema(0) == {'type': 'number'}"
+      - "schema(0)['properties']['response'] == {'type': 'number'}"
   - id: retry
     label: "Add `> retries: 1`"
     edits:

@@ -109,8 +109,7 @@
       },
       schema: {
         text: req.schema ? KC.json(req.schema) : null,
-        sent: req.answer_schema ? KC.json(req.answer_schema) : null,
-        changed: changed("schema") || changed("answer_schema"),
+        changed: changed("schema"),
       },
       tools: {
         items: req.tools,
@@ -531,17 +530,9 @@
       h("div", { class: "msg gone" }, h("div", { class: "role" }, m.role === "tool" ? "tool result" : m.role, h("span", { class: "sr" }, " no longer sent")), h("pre", {}, clip(m.text, 160)))));
 
     const text = r.schema.text;
-    const sent = r.schema.sent;
     const oldText = old ? (old.schema ? KC.json(old.schema) : null) : undefined;
-    const oldSent = old ? (old.answer_schema ? KC.json(old.answer_schema) : null) : undefined;
     const textMoved = !!old && oldText !== text;
-    const sentMoved = !!old && oldSent !== sent;
     const shape = textMoved ? change(oldText, text, key("schema"), true) : text ? long(text, key("schema"), true) : null;
-    const wire = sent || sentMoved
-      ? h("details", Object.assign(foldAt("sent", sentMoved && !textMoved), { style: shape ? "margin-top:6px" : null }),
-          h("summary", {}, "As sent, with Kedi's additions", sentMoved ? h("span", { class: "tag" }, "changed") : null),
-          h("div", { class: "scroll" }, sentMoved ? change(oldSent, sent, key("sent"), true) : long(sent, key("sent"), true)))
-      : null;
 
     const openTool = r.tools.items.find((t) => t.name === s.tool);
     const tools = r.tools.items.length || r.tools.dropped.length
@@ -555,7 +546,7 @@
     return h("div", { class: "seen", role: "group", "aria-label": "What the model receives in request " + (i + 1) },
       part("system", "Instructions", instructions.length ? instructions : "none", !instructions.length),
       part("messages", "Messages", messages, false),
-      part("schema", "Answer must fit", shape || wire ? [shape, text ? null : h("p", { style: "color:var(--quiet);font-size:13px" }, "any text"), wire] : "any text", !shape && !wire),
+      part("schema", "Answer must fit", shape || "any text", !shape),
       part("tools", "Tools offered", tools || "none", !tools));
   }
   // What the model sends back. It is not something the model sees, so it sits outside the box.

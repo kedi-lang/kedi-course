@@ -156,9 +156,9 @@ id of each request), `warnings` (codes of Kedi's editor warnings for the program
 `parallel: true` only), `users()` (every user message text, all requests, in order), and per
 request `i`: `user(i)` (last user message text), `messages(i)` (role, text; roles are user,
 model, tool call, tool, correction), `system(i)` (instruction part ids), `system_text(i)`,
-`schema(i)` (Kedi's answer schema, dict or None), `schema_text(i)`, `answer_schema(i)` /
-`answer_schema_text(i)` (the answer's schema as the model receives it, only when Kedi adds
-fields to it, such as `kedi_tool_calls` for a direct-mode `> use:` tool; else None),
+`schema(i)` (the answer's schema as the model receives it, dict or None: a raw ask's type
+wrapped in one `response` property in direct mode, `kedi_tool_calls` beside the fields for a
+direct-mode `> use:` tool), `schema_text(i)`,
 `tools(i)` (tool names), `tool_text(i, name)` (its description), `tool_schema(i, name)` (its
 parameters), `size(i)` (the request's size in characters; `size(i, 'system')`, `'tools'`,
 `'schema'`, `'messages'` for one part), `sent` (the run's total), `kept(i)` (how many characters
@@ -212,11 +212,9 @@ What the build does for you:
    wrong today, no count of what ran before a refusal that should have been static. Drop or
    redesign a variant whose result is the defect. Defect text that would show in every request
    is shown on the course's pages as it will be once fixed (`kedi-course run FILE` still
-   prints what Kedi sends), by the rules in `harness.py` (`FIXED_RULES`): the
-   `~Type` stub description, the "Returns `T` instance." suffix on tool descriptions, an error
-   header's `RuntimeError` in place of the class, a child's artifact contract inside its
-   profile part. A full build fails on a rule that no longer finds anything, so remove a rule
-   when Kedi fixes its defect.
+   prints what Kedi sends), by the rules in `harness.py` (`FIXED_RULES`; none since Kedi
+   0.2.5 fixed the four it held). A full build fails on a rule that no longer finds anything,
+   so remove a rule when Kedi fixes its defect.
 7. **Quote YAML strings that contain `: `** (`label: "Add `> retries: 1`"`), or the file will
    not parse.
 8. **Say what the run shows about models, in Kedi's terms.** A lab is about Kedi, and what Kedi
