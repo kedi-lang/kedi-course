@@ -10,11 +10,13 @@ base: |
       > agent: pydantic
       > model: openai/gpt-6-luna
       > instructions: Inspect the evidence before answering.
+
   > profile: coordinator:
       > agent: pydantic
       > model: openai/gpt-6-luna
       > subagent: researcher
       > max_agents: 5
+
   > use: coordinator
   [answer] << Is the export endpoint change ready to merge?
   = <answer>

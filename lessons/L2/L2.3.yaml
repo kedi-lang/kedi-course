@@ -8,10 +8,13 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [text] = The quick brown fox jumps over the lazy dog
+
   > loop: <text> has more than five words
     >> Shorten this by a few words: <text> [shorter]
     [text] := <shorter>
+
   = <text>
 answers:
   - true

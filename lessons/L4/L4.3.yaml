@@ -11,6 +11,7 @@ base: |
   > model: openai/gpt-6-luna
   > history: enabled
   > instructions: Be brief.
+
   [river] << Name a river in France.
   [length] << How long is it, in kilometres?
   = <river> <length>

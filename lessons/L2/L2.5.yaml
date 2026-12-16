@@ -9,12 +9,15 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [cities: list[str]] = `['Paris', 'Rome', 'Madrid']`
   [rivers: list[str]] = `[]`
+
   > loop [city]: `cities`:
     >> The river that runs through <city> is [river].
   > map:
     `rivers.append(river)`
+
   = `sorted(rivers)`
 answers:
   - {for: Paris, river: the Seine}

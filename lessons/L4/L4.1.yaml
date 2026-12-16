@@ -10,6 +10,7 @@ base: |
   > agent: pydantic
   > model: openai/gpt-6-luna
   > instructions: Answer as a careful geographer.
+
   >> The capital of France is [city].
   = <city>
 answers:

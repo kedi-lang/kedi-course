@@ -10,9 +10,11 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > instructions: Answer as a careful geographer. Prefer official names.
+
   @river(city) -> str:
     >> The river that runs through <city> is [river].
     = <river>
+
   [a] = <river(Paris)>
   [b] = <river(Rome)>
   = <a>, <b>
@@ -50,8 +52,8 @@ variants:
   - id: in-instructions
     label: Name the city in the instructions
     edits:
-      - find: "> instructions: Answer as a careful geographer. Prefer official names.\n@river(city) -> str:\n"
-        replace: "@river(city) -> str:\n  > instructions: Answer as a careful geographer of <city>. Prefer official names.\n"
+      - find: "> instructions: Answer as a careful geographer. Prefer official names.\n\n@river(city) -> str:\n"
+        replace: "\n@river(city) -> str:\n  > instructions: Answer as a careful geographer of <city>. Prefer official names.\n"
     ask:
       kind: choice
       question: The instructions now hold the city too. Where does request 2 first differ from request 1?

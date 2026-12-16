@@ -7,6 +7,7 @@ intro: |
 base: |
   > agent: pydantic
   > model: openai/gpt-6-luna
+
   @find(order_id: str) -> str:
     > tool:
       risk: read_only
@@ -16,6 +17,7 @@ base: |
         raise LookupError(f"no order {order_id}; known: ord_2")
     ```
     = found <order_id>
+
   > use: find
   >> Find order ord_1 and report [status].
   = <status>
@@ -45,11 +47,11 @@ variants:
       - find: "raise LookupError"
         replace: "raise TypeError"
     explain: |
-      The run ends at the first call, with the `TypeError` at line 9, the `raise`. Kedi sends back
+      The run ends at the first call, with the `TypeError` at line 10, the `raise`. Kedi sends back
       only the failures that better arguments can fix; any other exception, such as `TypeError`,
       points at a bug in the program, so Kedi stops the run instead of letting the model work
       around it.
-    assert: ["not ok", "requests == 1", "error_type == 'TypeError'", "error_line == 9", "stdout == 'find ord_1\\n'"]
+    assert: ["not ok", "requests == 1", "error_type == 'TypeError'", "error_line == 10", "stdout == 'find ord_1\\n'"]
   - id: retries
     label: "Add `retries: 2` to `> tool:`"
     edits:
@@ -67,10 +69,10 @@ variants:
     answers:
       - {status: Order ord_1 is on its way., kedi_tool_calls: [{tool: find, args: {order_id: ord_1}}]}
     explain: |
-      The statement fails with the `LookupError` itself, at line 9. In direct mode the call runs
+      The statement fails with the `LookupError` itself, at line 10. In direct mode the call runs
       after the model's only answer, as the editor's warning says, so there is no one to send the
       failure to: a failing call fails the statement and binds nothing.
-    assert: ["not ok", "requests == 1", "error_type == 'LookupError'", "error_line == 9", "stdout == 'find ord_1\\n'", "warnings == ['K-DIRECT-TOOL-RESULT']"]
+    assert: ["not ok", "requests == 1", "error_type == 'LookupError'", "error_line == 10", "stdout == 'find ord_1\\n'", "warnings == ['K-DIRECT-TOOL-RESULT']"]
   - id: wrong-argument
     label: "The model's first call names its argument `order`, not `order_id`"
     answers:

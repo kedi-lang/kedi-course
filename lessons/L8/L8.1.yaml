@@ -9,6 +9,7 @@ base: |
       request_limit: 1
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [summary] << Summarize the test report.
   [action] << Propose one action for <summary>.
   = <action>

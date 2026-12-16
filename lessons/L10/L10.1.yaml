@@ -10,15 +10,18 @@ base: |
     > agent: pydantic
     > model: openai/gpt-6-luna
     > instructions: Be brief.
+
   [lines: list[str]] = `["What is Kedi?", "Thanks."]`
   > session [chat]: helper:
     >> Greet the user.
+
   > loop [event]: `chat`:
     > if: `event.kind == "turn_complete" and len(lines) == 0`:
       > close: chat
     > if: `event.kind == "turn_complete" and len(lines) > 0`:
       > send: chat:
         >> <`lines.pop(0)`>
+
   > close [result]: chat
   = `[(turn.speaker, turn.text) for turn in result.transcript]`
 answers:

@@ -70,6 +70,66 @@
   };
   KC.count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
 
+  // ---- progress, counted from the answers the reader's browser kept. A question ends right,
+  // wrong, or shown: the reader asked for the answer without a guess.
+  KC.tally = function (records, questions) {
+    const t = { questions, right: 0, wrong: 0, shown: 0 };
+    for (const record of records) {
+      if (!record) continue;
+      if (record.right === null) t.shown += 1;
+      else t[record.right ? "right" : "wrong"] += 1;
+    }
+    return t;
+  };
+  // One lesson of the course index. Its labs are the ones the browser kept, or `labs` for the
+  // lesson that is open; a lab rebuilt since (another hash) counts nothing.
+  KC.lessonTally = function (lesson, version, labs) {
+    if (!labs) {
+      const kept = KC.load(lesson.id);
+      labs = kept && kept.version === version ? kept.labs : {};
+    }
+    const records = [];
+    for (const [id, lab] of Object.entries(labs)) {
+      if (lesson.labs[id] === lab.hash) records.push(lab.base, ...Object.values(lab.seen || {}));
+    }
+    return KC.tally(records, lesson.questions);
+  };
+  KC.sum = (tallies) => tallies.reduce((a, t) => ({ questions: a.questions + t.questions, right: a.right + t.right, wrong: a.wrong + t.wrong, shown: a.shown + t.shown }),
+    { questions: 0, right: 0, wrong: 0, shown: 0 });
+  KC.percent = (t) => Math.round((100 * (t.right + t.wrong + t.shown)) / t.questions);
+  KC.tallyText = function (t, where) {
+    const answered = t.right + t.wrong;
+    const here = where ? " " + where : "";
+    const looked = t.shown ? "You looked at " + KC.count(t.shown, "answer") + (answered ? "" : here) + " without guessing." : "";
+    if (!answered) return looked || "No answers yet" + here + ".";
+    return ["You answered " + answered + " of " + KC.count(t.questions, "question") + here + ": " + t.right + " right, " + t.wrong + " wrong.", looked].join(" ").trim();
+  };
+  // A bar of the questions: right, wrong and shown in their colours, the rest still to do.
+  KC.doneMeter = function (t, label) {
+    const share = (n) => ((100 * n) / t.questions).toFixed(2) + "%";
+    return KC.h("div", { class: "done-meter", role: "img", "aria-label": label + ", " + KC.percent(t) + "% done. " + KC.tallyText(t) },
+      ["right", "wrong", "shown"].map((kind) => (t[kind] ? KC.h("span", { class: kind, style: "width:" + share(t[kind]) }) : null)));
+  };
+  // The whole course: one line for all of it, then each lesson. `open` is the lesson on screen,
+  // whose answers are newer than the kept ones; `root` reaches the site's top from this page.
+  KC.progressView = function (course, version, open, root) {
+    const h = KC.h;
+    const rows = course.map((lesson) => ({ lesson, t: KC.lessonTally(lesson, version, open && open.id === lesson.id ? open.labs : null) }));
+    const all = KC.sum(rows.map((row) => row.t));
+    return h("div", { class: "progress-view" },
+      h("p", { class: "tally" }, KC.tallyText(all, "in the course")),
+      KC.doneMeter(all, "The course"),
+      h("ol", { class: "progress-list" }, rows.map(({ lesson, t }) =>
+        h("li", {},
+          h("span", { class: "num" }, lesson.number),
+          h("a", { href: root + lesson.id + "/index.html" }, lesson.title),
+          h("span", { class: "pct" }, KC.percent(t) + "%"),
+          KC.doneMeter(t, "Lesson " + lesson.number),
+          h("p", {}, t.right + t.wrong + t.shown
+            ? t.right + " right, " + t.wrong + " wrong" + (t.shown ? ", " + t.shown + " shown" : "") + ", of " + KC.count(t.questions, "question") + "."
+            : "Not started: " + KC.count(t.questions, "question") + ".")))));
+  };
+
   // ---- one request, ready to draw; `old` is the base run's request at the same position
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const answerOf = function (req) {
@@ -294,11 +354,14 @@
     }
 
     const sameDoing = n === base.requests.length && ending(base).key === ending(run).key && base.stdout === run.stdout;
+    // What the model receives changed only if a request differs: two runs that send the same
+    // requests, or none at all, and end the same way change nothing here.
+    const sameRequests = n === base.requests.length && changedParts(base, run).length === 0;
     out.effect = { kind: "effect", type: "choice",
       options: ["Nothing changes.",
         "Only what the model receives changes. The program prints and returns the same.",
         "What the program does changes: its result, what it prints, or how many requests it sends."],
-      answer: variant.guess === "same" ? 0 : sameDoing ? 1 : 2, prompt: "What does this change do?" };
+      answer: sameDoing ? (sameRequests ? 0 : 1) : 2, prompt: "What does this change do?" };
     return out;
   }
 
@@ -584,14 +647,25 @@
       line ? h("p", { class: "meter-repeat" + (rep && !kept ? " broken" : "") }, line) : null);
   }
 
-  // ---- the home page: go on where the reader left off, show how far each lesson got, and
-  // let one real lab be tried on the page. Its answer stays here; the lab itself is untouched.
-  function home() {
-    const HOME = KC.data;
+  // The home and progress pages' theme button.
+  function themeButton() {
     const button = document.getElementById("theme");
     const label = () => { button.textContent = document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"; };
     button.addEventListener("click", () => { KC.toggleTheme(); label(); });
     label();
+  }
+
+  // ---- the progress page
+  function progress() {
+    themeButton();
+    document.getElementById("progress").replaceChildren(KC.progressView(KC.data.course, KC.data.version, null, ""));
+  }
+
+  // ---- the home page: go on where the reader left off, show how far each lesson got, and
+  // let one real lab be tried on the page. Its answer stays here; the lab itself is untouched.
+  function home() {
+    const HOME = KC.data;
+    themeButton();
     // What the reader's browser kept for an older course (other lab numbers) is not theirs any more.
     const savedFor = (key) => { const saved = KC.load(key); return saved && saved.version === HOME.version ? saved : null; };
     const last = savedFor("last");
@@ -652,6 +726,7 @@
     });
     draw();
   }
+  if (KC.data.page === "progress") return progress();
   const LESSON = KC.data.labs ? KC.data : null;
   if (!LESSON) return home();
   const LABS = LESSON.labs.map((lab) => ({ id: lab.id, lesson: LESSON, lab }));
@@ -683,15 +758,20 @@
     if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, browse: undefined, tab: null, tool: null };
   }
   const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, browse: undefined, tab: null, tool: null });
-  function keep() {
+  function keptLabs() {
     const labs = {};
     for (const e of LABS) {
       const s = store[e.id];
       if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, done: s.step === stepsOf(e.lab).length - 1 };
     }
-    KC.save(LESSON.id, { version: LESSON.version, current, labs });
+    return labs;
+  }
+  function keep() {
+    KC.save(LESSON.id, { version: LESSON.version, current, labs: keptLabs() });
     KC.save("last", { version: LESSON.version, lesson: LESSON.id, lab: current });
   }
+  const INDEX = LESSON.course.find((lesson) => lesson.id === LESSON.id);
+  const lessonTally = () => KC.lessonTally(INDEX, LESSON.version, keptLabs());
 
   function stepsOf(lab) {
     return [{ t: "read" }, { t: "predict" }].concat(lab.variants.map((v, k) => ({ t: "change", k, v })), [{ t: "keep" }]);
@@ -722,15 +802,6 @@
     pane = "model";
     draw();
   }
-  function score() {
-    let right = 0, total = 0;
-    for (const s of Object.values(store)) {
-      for (const record of [s.base].concat(Object.values(s.seen))) {
-        if (record && record.right !== null) { total += 1; right += record.right ? 1 : 0; }
-      }
-    }
-    return { right, total };
-  }
 
   // ---- which program and which run the workspace shows
   function showing(lab, s, step) {
@@ -746,7 +817,8 @@
 
   // ---- top bar
   function bar(entry, s, list) {
-    const sc = score();
+    const t = lessonTally();
+    const answered = t.right + t.wrong;
     const step = list[s.step];
     const far = reach(entry.lab, s);
     const seg = (label, record, target, here) => h("button", { class: "seg " + (record ? toneOf(record) : ""), type: "button", "aria-label": label, "aria-current": here ? "step" : null, disabled: target > far, onclick: () => go(entry, target) });
@@ -758,7 +830,8 @@
             title: e.lab.title + (e.lab.optional ? " (optional)" : ""),
             onclick: () => { current = e.id; go(e, stateOf(e.id).step); } }, h("b", {}, e.reverse ? "Backwards" : no(e.id)), e.reverse ? null : h("span", { html: e.lab.title })))),
         h("div", { class: "bar-end" },
-          h("p", { "aria-live": "polite" }, sc.total ? [h("b", {}, sc.right + " of " + sc.total), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet")),
+          h("p", { class: "pct" }, h("b", {}, KC.percent(t) + "%"), h("span", { class: "word" }, " done")),
+          h("p", { class: "score", "aria-live": "polite" }, answered ? [h("b", {}, t.right + " of " + answered), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet")),
           h("button", { class: "theme", type: "button", "data-key": "theme", onclick: () => { KC.toggleTheme(); draw(); } }, document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"))),
       h("div", { class: "segs", role: "group", "aria-label": "Steps of " + (entry.reverse ? "the closing lab" : "lab " + no(entry.id)) },
         seg("Prediction", s.base, 1, step.t === "read" || step.t === "predict"),
@@ -787,15 +860,17 @@
           h("h1", Object.assign({}, land, { html: lab.title })), h("div", { class: "prose", html: lab.intro })];
       primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Start");
     } else if (step.t === "keep") {
-      const all = [s.base].concat(Object.values(s.seen)).filter((r) => r && r.right !== null);
-      const sc = score();
+      const labTally = KC.tally([s.base].concat(Object.values(s.seen)), 1 + lab.variants.length);
       body = entry.reverse
         ? [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ": what it showed"),
           h("h1", land, LESSON.title), h("div", { class: "prose", html: LESSON.outro }),
-          h("p", { class: "tally" }, sc.total ? "You called " + sc.right + " of " + sc.total + " right in this lesson." : "You looked at every answer in this lesson without guessing.")]
+          h("p", { class: "tally" }, KC.tallyText(lessonTally(), "in this lesson")),
+          // The last lesson's close is the end of the course: how all of it went.
+          LESSON.next ? null : [h("h2", { class: "display course-end" }, "The whole course"),
+            KC.progressView(LESSON.course, LESSON.version, { id: LESSON.id, labs: keptLabs() }, "../")]]
         : [h("p", { class: "kicker keep-on-peek" }, "Lab " + no(lab.id) + ": keep this"),
           h("h1", Object.assign({}, land, { html: lab.takeaway.replace(/^<p>|<\/p>\s*$/g, ""), style: "font-size:22px;line-height:1.25" })),
-          h("p", { class: "tally" }, all.length ? "You called " + all.filter((r) => r.right).length + " of " + all.length + " right in this lab." : "You looked at every answer in this lab without guessing."),
+          h("p", { class: "tally" }, KC.tallyText(labTally, "in this lab")),
           h("p", { class: "prose" }, "The workspace stays open: use the tabs above the program to look at any run again.")];
       primary = next
         ? h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => { current = next.id; go(next, stateOf(next.id).step); } }, next.reverse ? "Work backwards" : "Lab " + no(next.id))

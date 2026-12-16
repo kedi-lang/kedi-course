@@ -8,11 +8,14 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [pieces: list[str]] = `[]`
   [story: Stream[str]] << Write a very short story about a cat.
   > show: `story`
+
   > loop [piece]: `story`:
       `pieces.append(piece)`
+
   [summary] << Summarize in three words: <story>
   = `(pieces, summary)`
 answers:

@@ -8,6 +8,7 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > import: media
+
   [spec] = Wanted: an orange cat with green eyes.
   [cat1: Image] = `image("cat.png")`
   >> Does <<cat1>> match the description in <<spec>>? Compare <<cat1>> carefully. [ok: bool]

@@ -8,8 +8,10 @@ base: |
   ```
   from kedi import Constraints
   ```
+
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [score: Annotated[float, `Constraints(ge=0, le=2)`]] << Score the answer.
   = `score`
 answers:
@@ -76,8 +78,8 @@ variants:
   - id: late-prelude
     label: Move the Python block below the directives
     edits:
-      - find: "```\nfrom kedi import Constraints\n```\n> adapter: pydantic\n> model: openai/gpt-6-luna\n"
-        replace: "> adapter: pydantic\n> model: openai/gpt-6-luna\n```\nfrom kedi import Constraints\n```\n"
+      - find: "```\nfrom kedi import Constraints\n```\n\n> adapter: pydantic\n> model: openai/gpt-6-luna\n"
+        replace: "> adapter: pydantic\n> model: openai/gpt-6-luna\n\n```\nfrom kedi import Constraints\n```\n"
     explain: |
       Nothing is sent. Only a Python block that comes first is the prelude, whose names the whole
       program sees. A later block keeps its import to itself, so the ask's type cannot find

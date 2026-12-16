@@ -98,6 +98,15 @@ takeaway: One sentence, the lab's point.
 optional: false
 ```
 
+### Laying out a program
+Write the program in paragraphs, as a reader scans it: the settings at the top (`> adapter:`,
+`> model:`, `> history:` and the like) are one paragraph, then a blank line. Each block that
+spans lines (a procedure, profile, type, Python block, loop, `> if:`/`> else:`, session) has a
+blank line before and after it; one-line statements that work together stay together. Parts
+that run as one stay together too: `> loop` with its `> map:`, tasks started side by side. Never
+put a blank line inside a block: a blank line ends a template block, so it would change the
+program. Edits whose `find` crosses a blank line include it (`"...\n\n>> ..."`).
+
 ### Prediction kinds
 - **choice**: 2 to 4 choices, each with a `when` predicate. Exactly one must be true of the base
   run, or the build fails.

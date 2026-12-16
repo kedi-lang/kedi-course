@@ -11,8 +11,10 @@ base: |
       print(f"saved: {text}")
       return "saved"
   ```
+
   > agent: pydantic
   > model: openai/gpt-6-luna
+
   > use: save_note
   >> Save a note that says hello, then report [status].
   = <status>

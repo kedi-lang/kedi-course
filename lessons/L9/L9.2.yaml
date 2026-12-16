@@ -9,11 +9,15 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > retries: 1
+
   ~Report(title, risks: list[str], score: int)
+
   [snaps: list] = `[]`
   [report: Stream[Report]] << Review the parser change.
+
   > loop [snap]: `report`:
       `snaps.append(snap.ready_fields())`
+
   > show: `report`
   = `snaps`
 answers:
@@ -47,13 +51,13 @@ variants:
       - find: "snap.ready_fields()"
         replace: "snap.score"
     explain: |
-      The loop fails on its first pass, at line 8: `FieldNotStreamed`, `Report.score has not
+      The loop fails on its first pass, at line 11: `FieldNotStreamed`, `Report.score has not
       finished streaming yet`. The first snapshot holds only `title`. A snapshot gives a field's
       value only once the field has finished, never a value the model is still writing.
     assert:
       - "requests == 1"
       - "error_type == 'FieldNotStreamed'"
-      - "error_line == 8"
+      - "error_line == 11"
       - "error == 'Report.score has not finished streaming yet'"
   - id: is-ready
     label: "Record `snap.is_ready(\"score\")` instead"

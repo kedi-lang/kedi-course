@@ -388,7 +388,7 @@ def _fails_before_sending(facts: Facts) -> bool:
 
 def _guess(base: Facts, variant: Facts) -> str:
     """How a variant's result compares with the base's: the same, different, or a failure
-    before anything is sent. The page's derived questions start from it."""
+    before anything is sent. `kedi-course check` lists it for each variant."""
 
     if variant.signature() == base.signature():
         return "same"
@@ -517,6 +517,44 @@ def _page(title: str, body: str, *, depth: int, data: dict[str, Any] | None = No
 """
 
 
+def _course_index(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the progress views need of each lesson: how many questions it asks (a lab's
+    prediction and one per change, and the closing lab's one) and each lab's hash, since a
+    reader's kept answers count only for the lab as it was built."""
+
+    index = []
+    for lesson in lessons:
+        labs = {lab["id"]: lab["hash"] for lab in lesson["labs"]}
+        questions = sum(1 + len(lab["variants"]) for lab in lesson["labs"])
+        if lesson["reverse"]:
+            labs[lesson["id"] + ".R"] = labs[lesson["reverse"]["lab"]] + ":r"
+            questions += 1
+        index.append({"id": lesson["id"], "number": lesson["number"], "title": lesson["title"], "questions": questions, "labs": labs})
+    return index
+
+
+def _home_bar(spec: dict[str, Any]) -> str:
+    links = "".join(f'<a href="{html.escape(item["href"])}">{html.escape(item["text"])}</a>' for item in spec["links"])
+    return (
+        '<header class="home-bar"><a class="brand" href="index.html"><img src="assets/kedi-logo.svg" alt="Kedi"><span>course</span></a>'
+        f'<nav class="out" aria-label="Kedi">{links}</nav><button class="theme" id="theme" type="button">Dark</button></header>'
+    )
+
+
+def _progress(lessons: list[dict[str, Any]]) -> str:
+    """The reader's progress: the script counts it from the answers their browser kept."""
+
+    spec = yaml.safe_load((ROOT / "web" / "home.yaml").read_text())
+    body = f"""<body class="home-page">
+{_home_bar(spec)}
+<main class="hp">
+<div class="hero"><div><h1>Your progress</h1><p class="lede">Counted from the answers this browser kept. Nothing leaves it.</p></div></div>
+<section class="first"><div id="progress">{_NO_SCRIPT}</div></section>
+</main>"""
+    data = {"page": "progress", "version": SCHEMA_VERSION, "course": _course_index(lessons)}
+    return _page("Your progress", body, depth=0, data=data)
+
+
 def _home(lessons: list[dict[str, Any]]) -> str:
     """The home page, from ``web/home.yaml``: a start button, one real lab to try on the page,
     the questions the course teaches a reader to answer (each linked to its lab), and the lessons."""
@@ -552,21 +590,20 @@ def _home(lessons: list[dict[str, Any]]) -> str:
         for item in lessons
     )
     real = "".join(f"<p>{_md_inline(text.replace('{kedi}', KEDI_VERSION))}</p>" for text in spec["real"]["text"])
-    links = "".join(f'<a href="{html.escape(item["href"])}">{html.escape(item["text"])}</a>' for item in spec["links"])
     # The lab to try, as its own page shows it, without what only that page needs.
     data = {
         "kedi": KEDI_VERSION,
         "version": SCHEMA_VERSION,
         "lesson": {"id": lesson["id"], "number": lesson["number"]},
+        "course": _course_index(lessons),
         "sample": {key: sample[key] for key in ("id", "title", "intro", "lines", "prediction", "facts")}
         | {"variants": [{"label": variant["label"]} for variant in sample["variants"]]},
     }
     body = f"""<body class="home-page">
-<header class="home-bar"><a class="brand" href="index.html"><img src="assets/kedi-logo.svg" alt="Kedi"><span>course</span></a>
-<nav class="out" aria-label="Kedi">{links}</nav><button class="theme" id="theme" type="button">Dark</button></header>
+{_home_bar(spec)}
 <main class="hp">
 <div class="hero"><div><h1>{_md_inline(spec["title"])}</h1><p class="lede">{_md_inline(spec["lede"])}</p></div>
-<div><a class="btn go" id="start" href="{lessons[0]["id"]}/index.html">Start lesson {lessons[0]["number"]}</a><p class="where">{len(lessons)} lessons, {total} labs. Nothing to install.</p></div></div>
+<div><a class="btn go" id="start" href="{lessons[0]["id"]}/index.html">Start lesson {lessons[0]["number"]}</a><a class="btn back see-progress" href="progress.html">See your progress</a><p class="where">{len(lessons)} lessons, {total} labs. Nothing to install.</p></div></div>
 <section class="first"><div class="try" id="try">{_NO_SCRIPT}</div></section>
 <section>{head(spec["questions"])}<ul class="qs">{questions}</ul></section>
 <section>{head(spec["needs"])}<ul class="needs">{needs}</ul></section>
@@ -609,6 +646,8 @@ def build_site(out: Path) -> None:
         shutil.rmtree(out)
     shutil.copytree(ROOT / "web", out / "assets", ignore=shutil.ignore_patterns("home.yaml", ".*"))
     (out / "index.html").write_text(_home(lessons))
+    (out / "progress.html").write_text(_progress(lessons))
+    course = _course_index(lessons)
     for index, lesson in enumerate(lessons):
         directory = out / lesson["id"]
         directory.mkdir()
@@ -618,7 +657,7 @@ def build_site(out: Path) -> None:
                 f'{lesson["number"]}. {lesson["title"]}',
                 f'<body>\n<div id="app">{_NO_SCRIPT}</div>',
                 depth=1,
-                data={**lesson, "next": {"id": following["id"]} if following else None, "kedi": KEDI_VERSION, "version": SCHEMA_VERSION},
+                data={**lesson, "next": {"id": following["id"]} if following else None, "kedi": KEDI_VERSION, "version": SCHEMA_VERSION, "course": course},
             )
         )
 

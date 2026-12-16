@@ -8,6 +8,7 @@ parallel: true
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   >> Name a [fruit].
   >> Name a [color].
   >> Combine <fruit> and <color> into a [phrase].

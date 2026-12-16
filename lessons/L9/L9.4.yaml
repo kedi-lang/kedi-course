@@ -15,8 +15,10 @@ base: |
       """Look up a package's latest version in the registry."""
       return "2.4.1"
   ```
+
   > agent: pydantic
   > model: openai/gpt-6-luna
+
   > use: lookup
   [answer: Stream[Commentary]] << Find the latest version of kedi-fal.
   > show: `answer`

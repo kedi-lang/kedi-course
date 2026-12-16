@@ -11,6 +11,7 @@ base: |
   > model: openai/gpt-6-luna
   > settings:
       context_limit: 32768
+
   [report: str] = `"All checks passed. " * 600`
   >> Summarize the report as [summary: str]. Report: <report>
   = <summary>
@@ -20,7 +21,7 @@ predict:
   kind: line
   question: This program sends nothing. Which line stops it?
   explain: |
-    Line 6, the template. Kedi builds its request, estimates it at 14,566 tokens and refuses to
+    Line 7, the template. Kedi builds its request, estimates it at 14,566 tokens and refuses to
     send it: for a 32,768-token window the ceiling is 11,468, which is 85% of the window minus
     16,384 tokens kept for the answer. The estimate counts one token per byte, three to four
     times the real count for English text, so it errs toward refusing. The check runs before
@@ -29,7 +30,7 @@ predict:
 assert:
   - "requests == 0"
   - "error_type == 'ModelRequestBudgetError'"
-  - "error_line == 6"
+  - "error_line == 7"
   - "error.startswith('estimated model request is 14566 tokens, exceeding the safe context ceiling of 11468 tokens for a 32768-token context window')"
   - "'set context_limit in > settings:' in error"
 variants:

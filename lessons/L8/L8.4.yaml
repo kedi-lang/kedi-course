@@ -8,12 +8,14 @@ base: |
   > agent: pydantic
   > model: openai/gpt-6-luna
   > fallback: anthropic/claude-sonnet-5-5
+
   @lookup(city: str) -> str:
     > tool:
       risk: read_only
       description: Look up facts about a city.
     `print(f"lookup ran for {city}")`
     = facts about <city>
+
   > use: lookup
   [answer] << What is Paris known for?
   = <answer>

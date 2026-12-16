@@ -110,6 +110,24 @@ def answering(browser) -> list[str]:
     expect("home lab, wrong", page.locator(".try .fb .lead").inner_text(), "Not quite.")
     expect("home lab, why under the wrong choice", page.locator(".try .opt.is-wrong .why").count(), 1)
     expect("home lab, short instruction parts open", page.locator(".try .seen details.fold[open]").count(), 1)
+
+    # a change that, like its base, sends nothing and ends the same way changes nothing:
+    # lab 5.1, "Convert inside the substitution"
+    page.goto((SITE / "L5/index.html").as_uri())
+    wrapped = 2 + page.evaluate("KC.data.labs[0].variants.findIndex((v) => v.id === 'wrapped')")
+    page.locator(".btn.go").click()
+    for _ in range(20):
+        if page.locator(".coach").get_attribute("data-step") == str(wrapped):
+            break
+        (page.locator(".btn.alt") if page.locator(".coach").get_attribute("data-asking") == "true" else page.locator(".btn.go")).click()
+    page.locator(".coach .opt").first.click()
+    page.locator(".btn.go").click()
+    expect("nothing sent, nothing changes", verdict(), "Right.")
+
+    # the progress page counts the answers above: three right and two wrong
+    page.goto((SITE / "progress.html").as_uri())
+    tally = page.locator(".progress-view > .tally").inner_text()
+    expect("progress, right and wrong", tally.split(": ")[1].split(".")[0], "3 right, 2 wrong")
     page.close()
     return problems
 
@@ -136,6 +154,11 @@ def main() -> int:
             wide = home.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1")
             print(f"{width} home: lessons={lessons} links={out} lab={'ok' if tried else 'no run'} wide={wide} errors={home_errors}")
             failed = failed or bool(home_errors) or not lessons or not out or not tried or wide
+            home.goto((SITE / "progress.html").as_uri())
+            rows = home.locator(".progress-list li").count()
+            wide = home.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1")
+            print(f"{width} progress: lessons={rows} wide={wide} errors={home_errors}")
+            failed = failed or bool(home_errors) or rows != lessons or wide
             for directory in sorted(SITE.glob("L*"), key=lambda d: int(d.name[1:])):
                 page = context.new_page()
                 labs, steps, errors = drive(page, (directory / "index.html").as_uri())

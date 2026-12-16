@@ -6,6 +6,7 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   >> Plan: fetch -> parse when 4 >= 3, then [step].
   >> Is 3 < 4 true? [ok: bool]
   = `(step, ok)`
@@ -16,13 +17,13 @@ predict:
   kind: line
   question: Kedi refuses this program before it sends anything. Which line does it point at?
   explain: |
-    Line 4: `'<' at column 9 is never closed; write '\<' for a literal '<'`. Arrows and
-    comparisons such as `->`, `>=` and `<=` are plain text, so line 3 is fine. Any other `<`
+    Line 5: `'<' at column 9 is never closed; write '\<' for a literal '<'`. Arrows and
+    comparisons such as `->`, `>=` and `<=` are plain text, so line 4 is fine. Any other `<`
     or `>` is a delimiter, and one without its partner is almost always a typo for `<field>`,
     so Kedi stops instead of sending it as written.
 assert:
   - "requests == 0"
-  - "error_line == 4"
+  - "error_line == 5"
   - "error.startswith(\"'<' at column 9 is never closed\")"
 variants:
   - id: escape
@@ -32,7 +33,7 @@ variants:
         replace: "Is 3 \\< 4"
     explain: |
       Both prompts go out. The backslash only tells Kedi the `<` is text, so the model reads
-      `Is 3 < 4 true? [ok]` without it, and line 3 reaches the model exactly as written.
+      `Is 3 < 4 true? [ok]` without it, and line 4 reaches the model exactly as written.
     assert:
       - "requests == 2"
       - "'Plan: fetch -> parse when 4 >= 3, then [step].' in user(0) + user(1)"
@@ -43,7 +44,7 @@ variants:
       - find: "Is 3 < 4"
         replace: "Is 3 <= 4"
     explain: |
-      `<=` is one of the comparisons Kedi reads as text, like `>=` on line 3, so it needs no
+      `<=` is one of the comparisons Kedi reads as text, like `>=` on line 4, so it needs no
       escape and the model reads `Is 3 <= 4 true? [ok]`.
     assert: ["requests == 2", "'Is 3 <= 4 true? [ok]' in user(0) + user(1)"]
   - id: greater
@@ -54,7 +55,7 @@ variants:
     explain: |
       A lone `>` is a delimiter too, and it closes nothing, so the program is refused at the
       same spot: `'>' at column 9 closes nothing; write '\>' for a literal '>'`.
-    assert: ["requests == 0", "error_line == 4", "'closes nothing' in error"]
+    assert: ["requests == 0", "error_line == 5", "'closes nothing' in error"]
   - id: python-string
     label: "Write it as Python: ``Is `\"3 < 4\"` true?``"
     edits:

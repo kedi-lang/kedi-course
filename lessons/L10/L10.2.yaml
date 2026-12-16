@@ -9,15 +9,20 @@ base: |
   > agent: pydantic
   > model: openai/gpt-6-luna
   > history: enabled
+
   [reply] << I run the cat shelter.
+
   > profile: helper:
     > agent: pydantic
     > model: openai/gpt-6-luna
+
   > session [chat]: helper:
     >> My name is Ada.
+
   > loop [event]: `chat`:
     > if: `event.kind == "turn_complete"`:
       > close: chat
+
   > close [result]: chat
   [name] << What is my name, and what do I run?
   = <name>
@@ -69,8 +74,8 @@ variants:
   - id: profile-history
     label: "Add `> history: enabled` to `helper`"
     edits:
-      - find: "  > model: openai/gpt-6-luna\n> session"
-        replace: "  > model: openai/gpt-6-luna\n  > history: enabled\n> session"
+      - find: "  > model: openai/gpt-6-luna\n\n> session"
+        replace: "  > model: openai/gpt-6-luna\n  > history: enabled\n\n> session"
     explain: |
       Nothing changes. The session already keeps a conversation of its own, and turning history
       on in its profile does not join that conversation to the program's. Each side still sees

@@ -11,12 +11,15 @@ base: |
   > model: openai/gpt-6-luna
   > artifacts:
       enabled: false
+
   @keep_recent(ctx: Any) -> list[Any]:
       = `ctx.keep_recent_groups(1)`
+
   > history:
       enabled: true
       processor: `keep_recent`
   > instructions: Be brief.
+
   [france] << Name a river in France.
   [italy] << And one in Italy?
   [spain] << And one in Spain?

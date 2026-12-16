@@ -428,3 +428,23 @@ a.btn { display: inline-grid; place-items: center; text-decoration: none; }
   .qs, .needs { grid-template-columns: minmax(0, 1fr); gap: 0; } .needs { gap: 18px; }
 }
 @media (max-width: 900px) { .lessons li { grid-template-columns: 32px minmax(0, 1fr); } .lessons .count { grid-column: 2; } .lessons p { grid-column: 2; } }
+
+/* progress: right, wrong and shown in their colours, the rest still to do */
+.done-meter { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.done-meter span { height: 100%; }
+.done-meter .right { background: var(--right); } .done-meter .wrong { background: var(--wrong); } .done-meter .shown { background: var(--quiet); }
+.bar-end .pct b { font-variant-numeric: tabular-nums; }
+.progress-view > .tally { margin: 0 0 10px; }
+.progress-list { margin: 18px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.progress-list li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px 12px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.progress-list .num { font: 750 18px "Bricolage Grotesque", sans-serif; color: var(--quiet); }
+.progress-list a { color: var(--text); font-weight: 650; text-decoration: none; }
+.progress-list a:hover { text-decoration: underline; text-decoration-color: var(--act); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.progress-list .pct { font: 600 13px "Geist Mono", monospace; color: var(--muted); }
+.progress-list .done-meter, .progress-list p { grid-column: 2 / 4; }
+.progress-list .done-meter { height: 4px; }
+.progress-list p { margin: 0; color: var(--muted); font-size: 14px; }
+.course-end { margin: 26px 0 0; font-size: 21px; }
+.hero .see-progress { width: 100%; height: 44px; margin-top: 10px; color: var(--text); font-size: 15.5px; }
+.hp #progress { max-width: 760px; }
+@media (max-width: 480px) { .bar-end .score { display: none; } }

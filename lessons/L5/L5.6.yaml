@@ -8,6 +8,7 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > import: media
+
   [cat: Image] = `image("cat.png")`
   [other: Image] = `image("cat2.png")`
   [best: Image] << Which of <<cat>> and <<other>> is sharper?

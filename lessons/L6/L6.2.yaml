@@ -8,11 +8,14 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   ~Forecast(summary: str, rain: bool)
+
   @get_weather(city: str, day: str) -> Forecast:
     > tool:
       risk: read_only
     = `Forecast(summary=f"showers in {city} on {day}", rain=True)`
+
   > use: get_weather
   [city] = Ankara
   >> Ada lands in <city> on Friday. The forecast is [weather @get_weather].

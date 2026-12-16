@@ -8,6 +8,7 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > instructions: Answer as a careful film historian.
+
   >> Spirited Away was directed by [director: str] and released in [year: int].
   = `(director, year)`
 answers:
@@ -56,8 +57,8 @@ variants:
   - id: in-template
     label: Move the instruction into the template text
     edits:
-      - find: "> instructions: Answer as a careful film historian.\n>> Spirited Away"
-        replace: ">> Answer as a careful film historian. Spirited Away"
+      - find: "> instructions: Answer as a careful film historian.\n\n>> Spirited Away"
+        replace: "\n>> Answer as a careful film historian. Spirited Away"
     explain: |
       Now the sentence is part of the template string, in the same text as the fields, and the
       only instruction part is Kedi's. `> instructions:` keeps your standing guidance apart from
