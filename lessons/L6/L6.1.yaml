@@ -8,11 +8,13 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   @lookup(city: str) -> str:
     > tool:
       risk: read_only
     `print(f"lookup ran for {city}")`
     = facts about <city>
+
   > use: lookup
   >> The capital of France is [city].
   = <city>

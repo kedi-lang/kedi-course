@@ -7,7 +7,9 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   ~Review(title, score: int, risks: list[str])
+
   [review: Review] << Review the parser change.
   = `review.score`
 answers:

@@ -6,9 +6,11 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [count] = 5
   >> There are <count> open tickets. Write a one-line status as [status].
   > show: <status>
+
   [n: int] = <count>
   = `n + 1`
 answers:
@@ -26,14 +28,14 @@ predict:
       when: "requests == 0 and stdout == '' and error_type == 'KediParseError'"
   explain: |
     `<count>` is a substitution, and a substitution is always text. An `int` can never hold
-    text, so Kedi knows from the source alone that line 6 cannot work, and rejects the whole
-    program before line 4 sends its prompt: `The right-hand side is text, which does not match
+    text, so Kedi knows from the source alone that line 8 cannot work, and rejects the whole
+    program before line 5 sends its prompt: `The right-hand side is text, which does not match
     the annotation int`. The editor marks the line as `K-TEXT-INIT`.
 assert:
   - "requests == 0"
   - "stdout == ''"
   - "error_code == 'K-TEXT-INIT'"
-  - "error_line == 6"
+  - "error_line == 8"
   - "error.startswith('The right-hand side is text, which does not match the annotation int')"
 variants:
   - id: backtick
@@ -48,7 +50,7 @@ variants:
       ``[count: int] = `5` ``.
     assert:
       - "requests == 0"
-      - "error_code == 'K-TEXT-INIT' and error_line == 6"
+      - "error_code == 'K-TEXT-INIT' and error_line == 8"
       - "error.startswith('`count` is text (bound by [count] = ... without a type)')"
   - id: untyped
     label: "Drop the annotation: `[n] = <count>`"
@@ -56,15 +58,15 @@ variants:
       - find: "[n: int] = <count>"
         replace: "[n] = <count>"
     explain: |
-      Accepted: without an annotation, `n` is simply more text, so nothing on line 6 is wrong.
-      The prompt goes out and the status is shown, and the mistake surfaces only at line 7, in
+      Accepted: without an annotation, `n` is simply more text, so nothing on line 8 is wrong.
+      The prompt goes out and the status is shown, and the mistake surfaces only at line 9, in
       Python: `can only concatenate str (not "int") to str`. The `int` annotation is what lets
       Kedi catch it before anything is sent.
     assert:
       - "requests == 1"
       - "stdout == 'Five tickets are open.\\n'"
       - "error_type == 'TypeError'"
-      - "error_line == 7"
+      - "error_line == 9"
   - id: wrapped
     label: "Convert inside the substitution: ``[n: int] = <`int(count)`>``"
     edits:

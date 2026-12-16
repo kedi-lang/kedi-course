@@ -13,6 +13,7 @@ base: |
   > skills:
       enabled: true
       include_registry: false
+
   [notes] << Write release notes for the parser fix.
   = <notes>
 answers:

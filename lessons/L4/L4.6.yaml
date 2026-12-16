@@ -7,10 +7,13 @@ intro: |
 base: |
   > agent: pydantic
   > model: openai/gpt-6-luna
+
   > profile: terse:
       > instructions: Answer in five words.
+
   > instructions: Be friendly.
   >> Write a greeting for a new user: [greeting].
+
   > use: terse
   >> Write a goodbye for a user who is leaving: [goodbye].
   = <goodbye>

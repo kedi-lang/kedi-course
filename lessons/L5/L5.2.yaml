@@ -6,6 +6,7 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [tags: list[str]] = `['refund', 'late delivery']`
   [urgent: bool] = `True`
   >> Tickets tagged <tags>, urgent: <urgent>. Write a subject line as [subject].

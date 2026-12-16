@@ -9,6 +9,7 @@ base: |
   > model: openai/gpt-6-luna
   > import: media
   > history: enabled
+
   [cat: Image] = `image("cat.png")`
   [kind] << What animal is in <<cat>>?
   [color] << What color is <<cat>>?

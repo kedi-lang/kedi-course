@@ -17,10 +17,12 @@ base: |
       lines = [f"{n:04d} ok" for n in range(1, 800)]
       return "\n".join(lines + ["0800 ERROR disk full"])
   ```
+
   > agent: pydantic
   > model: openai/gpt-6-luna
   > artifacts:
       threshold: 1kb
+
   > use: read_log
   [verdict] << Is app.log clean?
   = <verdict>

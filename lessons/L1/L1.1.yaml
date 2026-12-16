@@ -6,6 +6,7 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   >> Spirited Away was directed by [director: str] and released in [year: int].
   = `(director, year)`
 answers:

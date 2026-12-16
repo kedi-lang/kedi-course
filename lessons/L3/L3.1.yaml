@@ -7,6 +7,7 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [count: int] << How many sides has a triangle?
   = `count`
 answers:
@@ -25,7 +26,7 @@ predict:
 assert:
   - "requests == 1"
   - "error_type == 'DirectRetriesExhausted'"
-  - "error_line == 3"
+  - "error_line == 4"
   - "error.startswith(\"The model's answer did not validate after 1 attempt\")"
   - "\"Its last answer: {'response': 'three'}\" in error"
 variants:

@@ -11,22 +11,27 @@ base: |
       > model: openai/gpt-6-luna
       > instructions: Review only the supplied change.
       > output: list[str]
+
   > profile: summarizer:
       > agent: pydantic
       > model: openai/gpt-6-luna
+
   > profile: coordinator:
       > agent: pydantic
       > model: openai/gpt-6-luna
       > subagent: reviewer
       > subagent: summarizer
       > max_agents: 2
+
   > use: coordinator
   [secret] = parent-only note
   [change] = Add an export endpoint with unit tests but no integration coverage
+
   > task [review_job]: reviewer:
       >> List the gaps in the tests for <change>.
   > task [summary_job]: summarizer:
       >> Summarize <change>.
+
   > await [review]: review_job
   > await [summary]: summary_job
   = `(review.output, summary.output, summary.task_summary)`
@@ -129,8 +134,8 @@ variants:
     explain: |
       The program reaches its end with the summarizer's task never awaited, and Kedi does not
       let a child's work go unobserved: the run fails, naming the task and the line that started
-      it, `summary_job` on line 20, and the reviewer's list is lost with it. To wait for a task
+      it, `summary_job` on line 24, and the reviewer's list is lost with it. To wait for a task
       without keeping its result, write `> await: summary_job`.
     assert:
-      - "error.startswith(\"Subagent task 'summary_job' (line 20) was not awaited\")"
+      - "error.startswith(\"Subagent task 'summary_job' (line 24) was not awaited\")"
 takeaway: A child sees its own profile and what its task prompt names. The parent's variables, instructions and conversation stay with the parent.

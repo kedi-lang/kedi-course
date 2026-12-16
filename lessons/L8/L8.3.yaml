@@ -8,6 +8,7 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > fallback: openai/gpt-6.1-sol
+
   >> The capital of Turkey is [capital: str].
   = <capital>
 answers:
@@ -54,13 +55,13 @@ variants:
         replace: ""
     explain: |
       Three requests, all on the primary, and then the 503 from `openai/gpt-6-luna` becomes the
-      program's error, at the template on line 3. Repeating a request helps a model that
+      program's error, at the template on line 4. Repeating a request helps a model that
       recovers; a model that stays down needs somewhere else to send it.
     assert:
       - "requests == 3"
       - "models == ['openai/gpt-6-luna'] * 3"
       - "not ok"
-      - "error_line == 3"
+      - "error_line == 4"
   - id: budget
     label: "Add `> budget:` with `request_limit: 2`"
     edits:
@@ -100,7 +101,7 @@ variants:
       - "requests == 1"
       - "models == ['openai/gpt-6-luna']"
       - "not ok"
-      - "error_line == 4"
+      - "error_line == 5"
 takeaway: |
   A request that fails for a reason that may pass, such as a 503, is repeated on the same model
   first, then handed to the fallback; a 401 ends the run. Each attempt is a request, and each

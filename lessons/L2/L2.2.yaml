@@ -7,9 +7,11 @@ intro: |
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
+
   [city] = Ankara
   [population: int] = `5_800_000`
   [minimum: int] = `5_000_000`
+
   > if: `population > minimum`:
     = <city> is a major city.
   > else:
@@ -48,7 +50,7 @@ variants:
     assert:
       - "requests == 0"
       - "error_type == 'KediParseError'"
-      - "error_line == 6"
+      - "error_line == 8"
   - id: claim
     label: Swap the colon for `<...>` around the expression
     edits:
@@ -95,7 +97,7 @@ variants:
       - "requests == 0"
       - "error_type == 'TypeError'"
       - "'must return an exact bool; received int' in error"
-      - "error_line == 6"
+      - "error_line == 8"
 takeaway: |
   A trailing colon keeps a condition in Python, with nothing sent. Without it the condition is
   a claim the model judges, so save claims for what your program cannot compute.

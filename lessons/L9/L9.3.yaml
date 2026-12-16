@@ -10,6 +10,7 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > fallback: openai/gpt-6.1-sol
+
   [story: Stream[str]] << Write a very short story about a cat.
   > show: `story`
   = <story>
@@ -39,7 +40,7 @@ assert:
   - "models == ['openai/gpt-6-luna']"
   - "stdout == 'The \\n'"
   - "error_type == 'StreamInterrupted'"
-  - "error_line == 4"
+  - "error_line == 5"
   - "error.startswith('The stream failed after its first chunk')"
 variants:
   - id: before

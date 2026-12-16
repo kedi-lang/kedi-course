@@ -10,6 +10,7 @@ base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
   > retries: 1
+
   [count: int] << How many sides has a triangle?
   = `count`
 answers:

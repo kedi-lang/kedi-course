@@ -9,11 +9,13 @@ intro: |
 base: |
   > agent: pydantic
   > model: openai/gpt-6-luna
+
   @lookup(city: str) -> str:
     > tool:
       risk: read_only
       description: Look up facts about a city.
     = facts about <city>
+
   > use: lookup
   [answer] << Compare Paris and Rome.
   = <answer>
