@@ -445,6 +445,30 @@ def _evidence(target: dict[str, Any], twins: list[dict[str, Any]]) -> str | None
     return common.pop() if len(common) == 1 else None
 
 
+_SAME = {
+    "system": "the instructions are the same",
+    "messages": "the messages are the same",
+    "schema": "the answer schema is the same",
+    "tools": "the same tools are offered",
+    "answer": "the model answers the same",
+}
+
+
+def _evidence_whys(target: dict[str, Any], twins: list[dict[str, Any]], evidence: str) -> list[str]:
+    """For each part the reader may pick, why it does not tell the target apart: a look-alike
+    whose requests hold that part as the target's do. Empty for the part that does."""
+
+    def same(twin: dict[str, Any], part: str) -> bool:
+        pairs = _pairs(twin["facts"]["requests"], target["requests"])
+        return all(j is not None and twin["facts"]["requests"][j].get(part) == target["requests"][i].get(part) for i, j in enumerate(pairs))
+
+    whys = []
+    for part in _PARTS:
+        twin = None if part == evidence else next((twin for twin in twins if same(twin, part)), None)
+        whys.append(f"With “{twin['label']}”, {_SAME[part]}." if twin else "")
+    return whys
+
+
 def _fails_before_sending(facts: Facts) -> bool:
     return facts.data["outcome"]["kind"] == "error" and not facts.data["requests"]
 
@@ -543,6 +567,7 @@ def build_lesson(directory: Path) -> dict[str, Any]:
         if not twins:
             raise LabError(f"{where}: no other change of {lab['id']} sends as many requests, ends and prints as the target does; those alone would give it away")
         evidence = _evidence(targets[0]["facts"], [twin["facts"] for twin in twins])
+        whys = _evidence_whys(targets[0]["facts"], twins, evidence) if evidence else []
         if bool(evidence) != bool(spec.get("evidence_explain")):
             raise LabError(
                 f"{where}: the requests tell the target from its look-alikes by {evidence}; write evidence_explain"
@@ -556,6 +581,7 @@ def build_lesson(directory: Path) -> dict[str, Any]:
             "explain": _md_inline(spec.get("explain", "")),
             "evidence": evidence,
             "evidence_explain": _md_inline(spec.get("evidence_explain", "")),
+            "evidence_whys": whys,
             "questions": 2 if evidence else 1,
         }
     return {
