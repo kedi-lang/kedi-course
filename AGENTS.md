@@ -120,8 +120,10 @@ program. Edits whose `find` crosses a blank line include it (`"...\n\n>> ..."`).
   items to the words shown. The reader puts the items in order.
 - **line**: the base run must fail at a line; the reader picks the line in the program.
 
-A variant asks one question. With `ask:` it is the one you wrote; without, the page derives one
-from the facts (how many requests now, how the run ends, which part of the request changed,
+A variant asks one question. With `ask:` it is the one you wrote; `ask:` can also be a list of
+choice and number questions, asked in turn, and the change's run comes on show only after the
+last answer, with every verdict together (a line question stands alone). Without `ask:`, the
+page derives one question from the facts (how many requests now, how the run ends, which part of the request changed,
 which line stops it, how many warnings), never the same kind twice running. Write `ask:`
 wherever the change has a better question than those.
 

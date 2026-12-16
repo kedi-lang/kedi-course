@@ -54,7 +54,7 @@ CONTRADICTIONS = """() => {
   for (const lab of KC.data.labs) {
     const qs = KC.questions(lab);
     lab.variants.forEach((v, k) => {
-      const q = qs[k];
+      const q = qs[k][0];
       if (!q || q.kind === "ask") return;
       const sw = KC.swap(lab, v);
       const parts = new Set();
@@ -112,7 +112,7 @@ def answering(browser) -> list[str]:
         (page.locator(".btn.alt") if page.locator(".coach").get_attribute("data-asking") == "true" else page.locator(".btn.go")).click()
     else:
         problems.append("lab 3.2: no line question")
-    line = page.evaluate("KC.questions(KC.data.labs.find((lab) => lab.id === 'L3.2')).find((q) => q.type === 'line').answer")
+    line = page.evaluate("KC.questions(KC.data.labs.find((lab) => lab.id === 'L3.2')).flat().find((q) => q.type === 'line').answer")
     page.locator(f'.row[data-n="{line}"]').click()
     page.locator(".btn.go").click()
     expect("line, picked in the program", verdict(), "Right.")
@@ -160,10 +160,32 @@ def answering(browser) -> list[str]:
     page.locator(".btn.go").click()
     expect("closing lab, the part that shows it", verdict(), "Right.")
 
-    # the progress page counts the answers above: five right and two wrong
+    # a change that asks several questions: each in turn with its run hidden, then every
+    # verdict at once with the run (2.4's chain: three right, the last one wrong)
+    page.goto((SITE / "L2/index.html").as_uri() + "#L2.4")
+    keys = page.evaluate("KC.questions(KC.data.labs.find((lab) => lab.id === 'L2.4'))[0].map((q) => q.answer)")
+    page.locator(".btn.go").click()
+    page.locator(".btn.alt").click()
+    page.locator(".btn.go").click()
+    for number in keys[:2]:
+        page.keyboard.press(str(number))
+        page.keyboard.press("Enter")
+        expect("several questions, the change's run still hidden", page.locator(".coach .swap").count(), 0)
+        expect("several questions, no verdict counted yet", page.locator(".bar-end .score").inner_text(), "No answers yet")
+    page.reload()
+    expect("several questions, a reload goes on at the third", "question 3 of 4" in page.locator(".coach .kicker").first.inner_text(), True)
+    expect("several questions, still nothing counted", page.locator(".bar-end .score").inner_text(), "No answers yet")
+    page.locator(".coach .opt").nth(keys[2]).click()
+    page.locator(".btn.go").click()
+    page.locator(".coach .opt").nth((keys[3] + 1) % 3).click()
+    page.locator(".btn.go").click()
+    expect("several questions, verdicts together", page.locator(".coach .one .fb .lead").all_inner_texts(), ["Right.", "Right.", "Right.", "Not quite."])
+    expect("several questions, the change's run after", page.locator(".coach .swap").count(), 1)
+
+    # the progress page counts the answers above: eight right and three wrong
     page.goto((SITE / "progress.html").as_uri())
     tally = page.locator(".progress-view > .tally").inner_text()
-    expect("progress, right and wrong", tally.split(": ")[1].split(".")[0], "5 right, 2 wrong")
+    expect("progress, right and wrong", tally.split(": ")[1].split(".")[0], "8 right, 3 wrong")
     page.close()
     return problems
 

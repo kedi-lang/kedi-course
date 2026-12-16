@@ -40,6 +40,31 @@ variants:
     edits:
       - find: ">> Name a [color]."
         replace: ">> Name a [color] that goes with <fruit>."
+    ask:
+      - kind: number
+        question: How many requests does the program send now?
+        of: requests
+      - kind: number
+        question: How many of them are in flight at once, at most?
+        of: max_in_flight
+      - kind: choice
+        question: What does the color's request say now?
+        choices:
+          - text: The same as in the base program.
+            when: "not any('goes with' in user(i) for i in range(requests))"
+          - text: "`Name a [color] that goes with mango.`, with the fruit's answer in it."
+            when: "any('goes with mango' in user(i) for i in range(requests))"
+          - text: "`Name a [color] that goes with <fruit>.`, for the model to fill in."
+            when: "any('goes with <fruit>' in user(i) for i in range(requests))"
+      - kind: choice
+        question: What does the program return, with the same scripted answers?
+        choices:
+          - text: The same phrase as the base program, `'teal mango'`.
+            when: "value == was['value']"
+          - text: Another phrase, since the color now depends on the fruit.
+            when: "ok and value != was['value']"
+          - text: Nothing; the chain stops the program.
+            when: "not ok"
     explain: |
       Now the color reads the fruit, so it waits for that answer, and the phrase still waits for
       both: a chain, one request at a time. Still three requests, but none of them overlap.
@@ -68,6 +93,10 @@ variants:
     edits:
       - find: "Combine <fruit> and <color> into a [phrase]."
         replace: "Invent a short [phrase]."
+    ask:
+      kind: number
+      question: How many requests are in flight at once now, at most?
+      of: max_in_flight
     explain: |
       Nothing reads anything now, so all three requests go out at once. Kedi runs independent
       calls on a shared pool of eight workers, so three fit.

@@ -451,7 +451,7 @@
     const used = {};
     let previous = null;
     const list = lab.variants.map(function (variant) {
-      if (variant.ask) { previous = "ask"; return fromAsk(variant.ask); }
+      if (variant.ask) { previous = "ask"; return variant.ask.map(fromAsk); }
       const can = candidates(lab, variant);
       const order = preference(lab, variant, can);
       const least = Math.min.apply(null, order.map((kind) => used[kind] || 0));
@@ -459,7 +459,7 @@
       const kind = fresh.find((k) => k !== previous) || fresh[0];   // never the same kind twice running, if another fits
       used[kind] = (used[kind] || 0) + 1;
       previous = kind;
-      return can[kind];
+      return [can[kind]];
     });
     return (cache[lab.id] = list);
   };
@@ -822,14 +822,14 @@
   const store = {};
   for (const e of LABS) {
     const before = kept.labs[e.id];
-    if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, browse: undefined, tab: null, tool: null };
+    if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, hold: before.hold || {}, browse: undefined, tab: null, tool: null };
   }
-  const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, browse: undefined, tab: null, tool: null });
+  const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, hold: {}, browse: undefined, tab: null, tool: null });
   function keptLabs() {
     const labs = {};
     for (const e of LABS) {
       const s = store[e.id];
-      if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, done: s.step === stepsOf(e.lab).length - 1 };
+      if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, hold: s.hold, done: s.step === stepsOf(e.lab).length - 1 };
     }
     return labs;
   }
@@ -840,11 +840,34 @@
   const INDEX = LESSON.course.find((lesson) => lesson.id === LESSON.id);
   const lessonTally = () => KC.lessonTally(INDEX, LESSON.version, keptLabs());
 
+  // Each step with questions carries them. A change asks one, or each of a list its lab wrote:
+  // all before its run is on show, then their verdicts together.
   function stepsOf(lab) {
-    return [{ t: "read" }, { t: "predict" }].concat(lab.evidence ? [{ t: "evidence" }] : [], lab.variants.map((v, k) => ({ t: "change", k, v })), [{ t: "keep" }]);
+    return [{ t: "read" }, { t: "predict", qs: [KC.baseQuestion(lab)] }].concat(
+      lab.evidence ? [{ t: "evidence", qs: [lab.evidence] }] : [],
+      lab.variants.map((v, k) => ({ t: "change", k, v, qs: KC.questions(lab)[k] })),
+      [{ t: "keep" }]);
   }
-  const recordOf = (s, step) => (step.t === "predict" ? s.base : step.t === "change" ? s.seen[step.v.id] || null : step.t === "evidence" ? s.seen.evidence || null : null);
-  const questionOf = (lab, step) => (step.t === "predict" ? KC.baseQuestion(lab) : step.t === "change" ? KC.questions(lab)[step.k] : step.t === "evidence" ? lab.evidence : null);
+  // Where a question's record is kept: the prediction in `base`, the rest in `seen`, a change's
+  // under its id and then id:1, id:2 for the questions after the first. Answers to a change
+  // whose run is not on show yet wait in `hold`, where no count reads them, so no verdict shows
+  // before its run does.
+  const keyOf = (step, i) => (step.t === "evidence" ? "evidence" : i ? step.v.id + ":" + i : step.v.id);
+  const recordsOf = (s, step) => (step.qs || []).map((q, i) => (step.t === "predict" ? s.base : s.seen[keyOf(step, i)] || s.hold[keyOf(step, i)]) || null);
+  // A step's record: its one answer, or all of a change's together; null until every one is in.
+  const recordOf = function (s, step) {
+    const all = recordsOf(s, step);
+    if (!all.length || all.some((r) => !r)) return null;
+    if (all.length === 1) return all[0];
+    return { pick: null, right: all.some((r) => r.right === false) ? false : all.every((r) => r.right === null) ? null : true };
+  };
+  // The question on screen: the first not answered yet, else the first.
+  const questionOf = function (s, step) {
+    if (!step.qs) return null;
+    const i = recordsOf(s, step).findIndex((r) => !r);
+    return step.qs[i < 0 ? 0 : i];
+  };
+  const answered = (s, lab, v) => !!recordOf(s, stepsOf(lab).find((step) => step.v === v));
   const isOpen = (s, step) => step.t === "read" || step.t === "keep" || !!recordOf(s, step);
   // The panel is linear: no step past the first unanswered question.
   const reach = (lab, s) => { const list = stepsOf(lab); const i = list.findIndex((step) => !isOpen(s, step)); return i < 0 ? list.length - 1 : i; };
@@ -860,13 +883,19 @@
   function answer(entry, shown) {
     const s = stateOf(entry.id);
     const step = stepsOf(entry.lab)[s.step];
-    const q = questionOf(entry.lab, step);
-    if (q && q.type === "order" && s.pick === null) s.pick = q.items.map((item) => item.id);
-    if (!q || recordOf(s, step) || (!shown && s.pick === null)) return;
-    const record = { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) };
-    if (step.t === "predict") s.base = record; else if (step.t === "evidence") s.seen.evidence = record; else s.seen[step.v.id] = record;
-    s.pick = null; s.tab = null; s.tool = null; s.browse = undefined;   // the answer shows its own run
-    pane = "model";
+    const all = recordsOf(s, step);
+    const i = all.findIndex((r) => !r);
+    if (i < 0) return;
+    const q = step.qs[i];
+    if (q.type === "order" && s.pick === null) s.pick = q.items.map((item) => item.id);
+    if (!shown && s.pick === null) return;
+    const put = (k, record) => { if (step.t === "predict") s.base = record; else s.hold[keyOf(step, k)] = record; };
+    put(i, { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) });
+    if (recordOf(s, step) && step.t !== "predict") {
+      all.forEach((_, k) => { s.seen[keyOf(step, k)] = s.hold[keyOf(step, k)]; delete s.hold[keyOf(step, k)]; });
+    }
+    s.pick = null; s.tab = null; s.tool = null; s.browse = undefined;
+    if (recordOf(s, step)) pane = "model";   // the last answer shows its own run
     draw();
   }
 
@@ -876,7 +905,7 @@
     if (lab.shown) return { edit: null, run: lab.shown, open: true, banner: false, browsing: false };
     if (s.browse !== undefined) return { edit: byId(s.browse), run: byId(s.browse), open: true, banner: false, browsing: true };
     if (step.t === "change") {
-      const done = !!s.seen[step.v.id];
+      const done = !!recordOf(s, step);
       return { edit: step.v, run: done ? step.v : null, open: true, banner: !done, browsing: false };
     }
     return { edit: null, run: null, open: !!s.base, banner: false, browsing: false };
@@ -901,19 +930,20 @@
           h("p", { class: "score", "aria-live": "polite" }, answered ? [h("b", {}, t.right + " of " + answered), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet")),
           h("button", { class: "theme", type: "button", "data-key": "theme", onclick: () => { KC.toggleTheme(); draw(); } }, document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"))),
       h("div", { class: "segs", role: "group", "aria-label": "Steps of " + (entry.reverse ? "the closing lab" : "lab " + no(entry.id)) },
-        seg("Prediction", s.base, 1, step.t === "read" || step.t === "predict"),
-        entry.lab.evidence ? seg("Evidence", s.seen.evidence || null, 2, step.t === "evidence") : null,
-        entry.lab.variants.map((v, k) => seg("Change " + (k + 1), s.seen[v.id], 2 + k, step.v === v)),
-        seg("Takeaway", null, list.length - 1, step.t === "keep")));
+        list.map((st, at) => (st.t === "read" ? null : seg(
+          st.t === "predict" ? "Prediction" : st.t === "evidence" ? "Evidence" : st.t === "change" ? "Change " + (st.k + 1) : "Takeaway",
+          st.qs ? recordOf(s, st) : null, at, st === step || (st.t === "predict" && step.t === "read"))))));
   }
 
   // ---- the coach
   function coach(entry, s, list) {
     const lab = entry.lab;
     const step = list[s.step];
-    const q = questionOf(lab, step);
+    const q = questionOf(s, step);
     const record = recordOf(s, step);
     const asking = !!q && !record;
+    const several = step.qs && step.qs.length > 1 ? step.qs : null;
+    const nth = several ? recordsOf(s, step).findIndex((r) => !r) : -1;
     const at = LABS.indexOf(entry);
     const next = LABS[at + 1] || null;
     let body, primary, alt = null;
@@ -947,7 +977,8 @@
           : h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons");
     } else {
       const isChange = step.t === "change";
-      const head = [h("p", { class: "kicker keep-on-peek" }, isChange ? "Change " + (step.k + 1) + " of " + lab.variants.length : step.t === "evidence" ? "What shows it?" : entry.reverse ? "Which change was it?" : "Predict"),
+      const head = [h("p", { class: "kicker keep-on-peek" }, (isChange ? "Change " + (step.k + 1) + " of " + lab.variants.length : step.t === "evidence" ? "What shows it?" : entry.reverse ? "Which change was it?" : "Predict")
+          + (several && asking ? ", question " + (nth + 1) + " of " + several.length : "")),
         isChange ? h("h1", Object.assign({}, land, { html: step.v.label })) : h("h1", Object.assign({}, land, { html: q.prompt }))];
       if (asking) {
         body = head.concat([
@@ -961,8 +992,9 @@
       } else {
         const sw = isChange ? KC.swap(lab, step.v) : null;
         body = head.concat([
-          isChange ? h("p", { class: "ask", html: q.prompt }) : null,
-          feedback(q, record), doneOptions(q, record),
+          ...(several
+            ? several.map((one, k) => h("div", { class: "one" }, h("p", { class: "ask", html: one.prompt }), feedback(one, recordsOf(s, step)[k]), doneOptions(one, recordsOf(s, step)[k])))
+            : [isChange ? h("p", { class: "ask", html: q.prompt }) : null, feedback(q, record), doneOptions(q, record)]),
           sw ? h("p", { class: "swap" }, sw.same
             ? [h("span", {}, h("b", {}, "Still: "), sw.now), h("span", {}, h("b", {}, "Changed: "), sw.changed.length ? sw.changed.join("; ") : "nothing in the requests")]
             : [h("span", {}, h("b", {}, "Before: "), sw.before), h("span", {}, h("b", {}, "Now: "), sw.now)]) : null,
@@ -985,11 +1017,11 @@
     const runId = variant ? variant.id : "base";
     const notes = lab.editor[runId];
     const rows = KC.rows(lab, variant);
-    const q = questionOf(lab, step);
+    const q = questionOf(s, step);
     const record = recordOf(s, step);
     const here = !view.browsing && q && q.type === "line";         // this program is the one the line question is about
     const picking = here && !record;
-    const revealed = variant ? !!s.seen[variant.id] : !!s.base;     // diagnostics wait for the run to be seen
+    const revealed = variant ? answered(s, lab, variant) : !!s.base;     // diagnostics wait for the run to be seen
     const diags = revealed ? notes.diags : [];
     const diagsOn = (line) => diags.filter((d) => line >= d.l1 && line <= (d.c2 === 0 ? d.l2 - 1 : d.l2));
 
@@ -1087,7 +1119,7 @@
       h("div", { class: "pane-head" }, h("h2", {}, "program.kedi"),
         h("div", { class: "runs", role: "group", "aria-label": "Runs you have seen" },
           tab("base", "base", !!s.base || step.t !== "change"),
-          lab.variants.map((v, k) => tab(v.id, KC.letter(k), !!s.seen[v.id] || (step.t === "change" && step.v === v))))),
+          lab.variants.map((v, k) => tab(v.id, KC.letter(k), answered(s, lab, v) || (step.t === "change" && step.v === v))))),
       body,
       variant && variant.model_only ? h("p", { class: "pane-note" }, "The program is the same. Only the model's answers change.") : null,
       diags.length ? h("div", { class: "problems" }, h("h3", {}, "Problems, as your editor lists them"),
@@ -1124,7 +1156,7 @@
   // ---- what the model sees: the run in order, one request open at a time
   function inspector(entry, s, step, view) {
     const lab = entry.lab;
-    const q = questionOf(lab, step);
+    const q = questionOf(s, step);
     const asking = !!q && !recordOf(s, step);
     const head = h("div", { class: "pane-head" }, h("h2", {}, "What the model sees"));
     const paneEl = h("section", { class: "pane inspect", "data-off": String(pane !== "model"), "aria-label": "What the model sees" });
@@ -1228,7 +1260,7 @@
     const entry = LABS.find((e) => e.id === current);
     const s = stateOf(current);
     const step = stepsOf(entry.lab)[s.step];
-    const q = questionOf(entry.lab, step);
+    const q = questionOf(s, step);
     const asking = !!q && !recordOf(s, step);
     const el = event.target;
     const inControl = el instanceof HTMLElement && el.matches("button, a, summary, input, .code");
