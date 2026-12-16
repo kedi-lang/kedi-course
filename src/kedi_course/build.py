@@ -16,6 +16,7 @@ import difflib
 import hashlib
 import html
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -162,6 +163,17 @@ def editor_notes(source: str) -> dict[str, Any]:
 # ------------------------------------------------------------------ facts and expressions
 
 
+_ESTIMATE = re.compile(r"estimated model request is (\d+) tokens")
+
+
+def _estimate(outcome: dict[str, Any]) -> int | None:
+    """The tokens Kedi estimated for a request it refused to send (`ModelRequestBudgetError`),
+    read from its own message: the exception carries no other copy of the number."""
+
+    found = _ESTIMATE.search(outcome.get("message") or "") if outcome["kind"] == "error" else None
+    return int(found.group(1)) if found else None
+
+
 class Facts:
     """One run's facts, as lab expressions read them (``requests == 1``, ``user(0)``, ...)."""
 
@@ -198,6 +210,7 @@ class Facts:
             "error_type": outcome.get("type", "") if outcome["kind"] == "error" else "",
             "error_line": outcome.get("line") if outcome["kind"] == "error" else None,
             "error_code": outcome.get("code", "") if outcome["kind"] == "error" else "",
+            "estimate": _estimate(outcome),
             "stdout": data["stdout"],
             "user": lambda i=0: next(
                 (m["text"] for m in reversed(request(i)["messages"]) if m["role"] == "user"), ""

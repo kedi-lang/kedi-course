@@ -159,7 +159,8 @@ How answers meet requests:
 ### Facts available to `when`, `of` and `assert`
 `requests` (count at the model), `renders`, `ok`, `value` (repr string), `error` (message),
 `error_type` (as the reader's terminal shows it: `KediParseError`, `TypeError` for an inline
-Python error, ...), `error_line` (the program line), `error_code`, `stdout`, `models` (the model
+Python error, ...), `error_line` (the program line), `error_code`, `estimate` (the tokens Kedi
+estimated for a request it refused to send, else None), `stdout`, `models` (the model
 id of each request), `warnings` (codes of Kedi's editor warnings for the program, e.g.
 `K-DIRECT-TOOL-RESULT`; the page shows them in the program once the run is on show), `max_in_flight` (labs with
 `parallel: true` only), `users()` (every user message text, all requests, in order), and per

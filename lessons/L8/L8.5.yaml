@@ -76,10 +76,23 @@ variants:
     edits:
       - find: "> adapter: pydantic"
         replace: "> agent: pydantic"
+    ask:
+      kind: choice
+      question: What happens to the estimate, to what is sent, and to the error?
+      choices:
+        - text: The estimate grows, nothing is sent, and the same error stops the program.
+          when: "estimate > was['estimate'] and requests == 0 and error_type == was['error_type']"
+        - text: The estimate stays, nothing is sent, and the same error stops the program.
+          when: "estimate == was['estimate'] and requests == 0 and error_type == was['error_type']"
+        - text: The estimate grows, one request is sent, and the model's answer fails.
+          when: "estimate > was['estimate'] and requests == 1"
+        - text: The estimate shrinks, the request fits, and the program returns a summary.
+          when: "ok and requests == 1"
     explain: |
-      Still refused, with a larger estimate: 19,698 tokens. An agent's request also carries its
-      instruction part and the definitions of its artifact tools, and they count like any other
-      text.
+      Still refused, with a larger estimate: 19,698 tokens, up from 14,566. An agent's request
+      also carries its instruction part and the definitions of its artifact tools, and they count
+      like any other text. Nothing reaches the model in either run: the request the estimate is
+      about is the one Kedi built and kept back.
     assert:
       - "requests == 0"
       - "error.startswith('estimated model request is 19698 tokens')"
