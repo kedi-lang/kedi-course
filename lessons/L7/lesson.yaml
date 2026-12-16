@@ -12,10 +12,14 @@ intro: |
   cannot leak into it. The third asks what happens when Kedi refuses a delegation.
 labs: [L7.1, L7.2, L7.3]
 reverse:
-  lab: L7.1
-  target: reference
+  lab: L7.2
+  target: pick-tools
   question: This program sent the requests shown here. Which one change to the base program did that?
-  explain: The change arrives as an attachment on the reviewer's request and its sentence only names it, so the reviewer's task prompt references the value with `<<change>>` instead of substituting it.
+  explain: |
+    The coordinator is offered `delegate_task` and a single follow-up tool, `wait_subagent`:
+    that is `> tools: wait_subagent`. Blocking mode would have dropped the follow-up tools
+    altogether, and dynamic mode would have replaced the delegation tools with `run_workflow`.
+  evidence_explain: "The tools offered: `delegate_task` and `wait_subagent`, besides the artifact tools. Blocking offers no `wait_subagent`, and dynamic offers `run_workflow` in place of `delegate_task`."
 outro: |
   A child starts fresh: its own profile, plus exactly what its task names, so the prompt you
   write for it is its whole brief. `> task` starts a child without asking the parent's model,

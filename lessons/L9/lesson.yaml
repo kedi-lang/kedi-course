@@ -13,13 +13,13 @@ intro: |
   gets, and what happens when the request fails partway.
 labs: [L9.1, L9.2, L9.3, L9.4]
 reverse:
-  lab: L9.1
-  target: plain
-  question: This program sent the requests shown here and returned the value shown. Which one change to the base program did that?
+  lab: L9.2
+  target: capped
+  question: This program sent the two requests shown here and printed the report. Which one change to the base program did that?
   explain: |
-    The requests and the printed line are the base's, but the loop collected single characters.
-    `story` was a plain `str`, and Python walks a `str` one character at a time. Dropping
-    `Stream` changes nothing Kedi sends; it changes what the readers get.
+    The first answer's `score: 7` was refused and corrected, and the schema lists the only
+    values `score` may take: 1 to 5, one by one. That is `Literal[1, 2, 3, 4, 5]`. A
+    `Constraints` bound gives the same second try, but its schema states a minimum and a maximum.
 outro: |
   A stream changes how the answer comes back, not what Kedi sends. `> show:` and `> loop` read
   the chunks as they arrive, and every reader sees all of them, from the first. Every other

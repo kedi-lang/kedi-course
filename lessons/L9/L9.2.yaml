@@ -86,6 +86,34 @@ variants:
       - "requests == 2"
       - "stdout == \"title: Parser review\\nrisks: ['null deref']\\nscore: 4\\n\""
       - "value == \"[('title',), ('title', 'risks'), ('title', 'risks', 'score')]\""
+  - id: bounded
+    label: "Bound the score in Python: `Score = Annotated[int, Constraints(ge=1, le=5)]`"
+    edits:
+      - find: "score: int"
+        replace: "score: `Score`"
+      - find: "> adapter: pydantic\n"
+        replace: "```\nfrom typing import Annotated\nfrom kedi import Constraints\n\nScore = Annotated[int, Constraints(ge=1, le=5)]\n```\n\n> adapter: pydantic\n"
+    answers:
+      - {title: Parser review, risks: [null deref], score: 7}
+      - {title: Parser rewrite, risks: [], score: 4}
+    ask:
+      kind: choice
+      question: What does the first request's schema say about `score` now?
+      choices:
+        - text: It lists the five values the score may take, as with `Literal`.
+          when: "'enum' in schema(0)['properties']['score']"
+        - text: It gives a minimum of 1 and a maximum of 5.
+          when: "schema(0)['properties']['score'].get('minimum') == 1 and schema(0)['properties']['score'].get('maximum') == 5"
+        - text: Only that it is an integer; the bound is checked after the answer.
+          when: "set(schema(0)['properties']['score']) <= {'title', 'type'}"
+    explain: |
+      The same second try as with `Literal`: `7` is over the bound, Kedi sends a correction, and
+      the second answer fills `score: 4`, while `title` and `risks` keep what already streamed.
+      The bound reaches the model as a minimum and a maximum, where `Literal` listed the five
+      values, and the correction quotes it: `Input should be less than or equal to 5`.
+    assert:
+      - "requests == 2"
+      - "stdout == \"title: Parser review\\nrisks: ['null deref']\\nscore: 4\\n\""
   - id: stream-int
     label: "Stream an `int` instead"
     edits:

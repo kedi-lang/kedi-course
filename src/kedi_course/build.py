@@ -381,6 +381,7 @@ def build_lab(path: Path) -> dict[str, Any]:
         "prediction": prediction,
         "facts": base.data,
         "variants": variants,
+        "questions": 1 + len(variants),   # its prediction and one per change
         "editor": editor,
     }
 
@@ -393,6 +394,55 @@ def _run(source: str, answers: Any, parallel: bool, cwd: str, where: str) -> dic
     if facts["synthetic"]:
         raise LabError(f"{where}: a request went past the scripted answers ({len(facts['requests'])} sent); script every one")
     return facts
+
+
+# What the page compares between two requests, and the order it pairs them in (KC.pairs).
+_PARTS = ("system", "messages", "schema", "tools", "answer")
+
+
+def _pairs(base: list[dict[str, Any]], run: list[dict[str, Any]]) -> list[int | None]:
+    def sig(request: dict[str, Any]) -> str:
+        return json.dumps([request.get("model")] + [request.get(part) for part in _PARTS], sort_keys=True)
+
+    theirs = [sig(request) for request in base]
+    pair: list[int | None] = [None] * len(run)
+    used: set[int] = set()
+    for i, request in enumerate(run):
+        if i < len(theirs) and theirs[i] == sig(request):
+            pair[i] = i
+            used.add(i)
+    for i, request in enumerate(run):
+        if pair[i] is None:
+            match = next((j for j, other in enumerate(theirs) if j not in used and other == sig(request)), None)
+            if match is not None:
+                pair[i] = match
+                used.add(match)
+    left = [j for j in range(len(theirs)) if j not in used]
+    for i in range(len(run)):
+        if pair[i] is None and left:
+            pair[i] = left.pop(0)
+    return pair
+
+
+def _shape(facts: dict[str, Any]) -> tuple[Any, ...]:
+    """What a run shows without opening a request: how many it sends, how it ends, what it prints."""
+
+    outcome = facts["outcome"]
+    ending = outcome.get("value") if outcome["kind"] == "value" else outcome.get("type")
+    return (len(facts["requests"]), outcome["kind"], ending, facts["stdout"])
+
+
+def _evidence(target: dict[str, Any], twins: list[dict[str, Any]]) -> str | None:
+    """The one part of the requests that differs from every look-alike's, else None."""
+
+    common = set(_PARTS)
+    for twin in twins:
+        hit = set()
+        for i, j in enumerate(_pairs(twin["requests"], target["requests"])):
+            if j is not None:
+                hit |= {part for part in _PARTS if twin["requests"][j].get(part) != target["requests"][i].get(part)}
+        common &= hit
+    return common.pop() if len(common) == 1 else None
 
 
 def _fails_before_sending(facts: Facts) -> bool:
@@ -488,12 +538,25 @@ def build_lesson(directory: Path) -> dict[str, Any]:
         signatures = [Facts(variant["facts"]).signature() for variant in lab["variants"]]
         if signatures.count(Facts(targets[0]["facts"]).signature()) != 1:
             raise LabError(f"{where}: two variants of {lab['id']} give the target's result")
+        # The answer must be in the requests: another change sends as many and ends the same way.
+        twins = [v for v in lab["variants"] if v is not targets[0] and _shape(v["facts"]) == _shape(targets[0]["facts"])]
+        if not twins:
+            raise LabError(f"{where}: no other change of {lab['id']} sends as many requests, ends and prints as the target does; those alone would give it away")
+        evidence = _evidence(targets[0]["facts"], [twin["facts"] for twin in twins])
+        if bool(evidence) != bool(spec.get("evidence_explain")):
+            raise LabError(
+                f"{where}: the requests tell the target from its look-alikes by {evidence}; write evidence_explain"
+                if evidence else f"{where}: no single part of the requests tells the target from its look-alikes, so drop evidence_explain"
+            )
         reverse = {
             "lab": lab["id"],
             "question": _md_inline(spec.get("question", "Which one change gives this result?")),
             "choices": [variant["label"] for variant in lab["variants"]],
             "answer": [variant["id"] for variant in lab["variants"]].index(spec["target"]),
             "explain": _md_inline(spec.get("explain", "")),
+            "evidence": evidence,
+            "evidence_explain": _md_inline(spec.get("evidence_explain", "")),
+            "questions": 2 if evidence else 1,
         }
     return {
         "id": raw["id"],
@@ -531,17 +594,17 @@ def _page(title: str, body: str, *, depth: int, data: dict[str, Any] | None = No
 
 
 def _course_index(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """What the progress views need of each lesson: how many questions it asks (a lab's
-    prediction and one per change, and the closing lab's one) and each lab's hash, since a
-    reader's kept answers count only for the lab as it was built."""
+    """What the progress views need of each lesson: how many questions it asks (its labs' and
+    its closing lab's `questions`) and each lab's hash, since a reader's kept answers count only
+    for the lab as it was built."""
 
     index = []
     for lesson in lessons:
         labs = {lab["id"]: lab["hash"] for lab in lesson["labs"]}
-        questions = sum(1 + len(lab["variants"]) for lab in lesson["labs"])
+        questions = sum(lab["questions"] for lab in lesson["labs"])
         if lesson["reverse"]:
             labs[lesson["id"] + ".R"] = labs[lesson["reverse"]["lab"]] + ":r"
-            questions += 1
+            questions += lesson["reverse"]["questions"]
         index.append({"id": lesson["id"], "number": lesson["number"], "title": lesson["title"], "questions": questions, "labs": labs})
     return index
 
