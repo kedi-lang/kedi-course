@@ -46,6 +46,56 @@ assert:
   - "system(0) == ['profile.instructions', 'artifacts.instructions']"
   - "value == \"[('user', 'Greet the user.'), ('model', 'Hello! How can I help?'), ('user', 'What is Kedi?'), ('model', 'A language for programs that call models.'), ('user', 'Thanks.'), ('model', 'You are welcome.')]\""
 variants:
+  - id: notes
+    label: "Attach notes to the session's first input with `<<notes>>`"
+    edits:
+      - find: "  >> Greet the user."
+        replace: "  >> Greet the user, using our notes: <<notes>>."
+      - find: "[lines: list[str]] = "
+        replace: "[notes] = Kedi ships on Fridays.\n[lines: list[str]] = "
+    ask:
+      - kind: number
+        question: In the third request, how many times is the notes document attached?
+        of: "sum(m['text'].count('<document id=\"notes\"') for m in messages(2))"
+      - kind: number
+        question: And how many times in its newest message?
+        of: "messages(2)[-1]['text'].count('<document id=')"
+    explain: |
+      Once, in the first message, which every turn replays; the newer messages never carry it
+      again. As with the cat in L5.4, a value attached in a conversation rides along with every
+      request after it, as one copy, whether the conversation is the program's history or a
+      session's.
+    assert:
+      - "[m['text'].count('<document id=\"notes\"') for m in messages(2)] == [1, 0, 0, 0, 0]"
+  - id: fallback
+    label: "Give `helper` a fallback, and let luna fail on the first turn"
+    edits:
+      - find: "  > model: openai/gpt-6-luna\n"
+        replace: "  > model: openai/gpt-6-luna\n  > fallback: anthropic/claude-sonnet-5-5\n"
+    answers:
+      - {fail: 503}
+      - {fail: 503}
+      - {fail: 503}
+      - {text: "Hello! How can I help?"}
+      - {text: "A language for programs that call models."}
+      - {text: "You are welcome."}
+    ask:
+      - kind: number
+        question: How many requests does the session send now?
+        of: requests
+      - kind: choice
+        question: Sonnet answers the greeting. Which model gets the second turn?
+        choices:
+          - text: Sonnet. The session keeps the model that answered last.
+            when: "models[4] == 'anthropic/claude-sonnet-5-5'"
+          - text: Luna. Each turn starts on the profile's model again.
+            when: "models[4] == 'openai/gpt-6-luna'"
+    explain: |
+      Six requests: three tries on luna and sonnet's greeting for the first turn, then luna for
+      each turn after it. A fallback answers the request it took over; the session's next turn
+      starts on luna again, as the next ask did in L8.4.
+    assert:
+      - "models[3:] == ['anthropic/claude-sonnet-5-5', 'openai/gpt-6-luna', 'openai/gpt-6-luna']"
   - id: direct
     label: "Run the profile in direct mode (`> adapter: pydantic`)"
     edits:

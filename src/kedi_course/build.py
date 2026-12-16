@@ -365,7 +365,8 @@ def build_lab(path: Path) -> dict[str, Any]:
                 "diff": _diff(base_source.rstrip("\n"), source.rstrip("\n")),
                 "model_only": source == base_source,
                 "guess": guess,
-                **({"ask": _prediction(entry["ask"], facts, source, f"{vwhere} ask")} if entry.get("ask") else {}),
+                # A change asks one question, or each of a list, all before its run is on show.
+                **({"ask": _asks(entry["ask"], facts, source, vwhere)} if entry.get("ask") else {}),
                 "facts": facts.data,
             }
         )
@@ -381,7 +382,7 @@ def build_lab(path: Path) -> dict[str, Any]:
         "prediction": prediction,
         "facts": base.data,
         "variants": variants,
-        "questions": 1 + len(variants),   # its prediction and one per change
+        "questions": 1 + sum(len(variant.get("ask") or [None]) for variant in variants),   # its prediction, then each change's
         "editor": editor,
     }
 
@@ -480,6 +481,16 @@ def _guess(base: Facts, variant: Facts) -> str:
     if variant.signature() == base.signature():
         return "same"
     return "fails" if _fails_before_sending(variant) else "different"
+
+
+def _asks(spec: dict[str, Any] | list[dict[str, Any]], facts: Facts, source: str, where: str) -> list[dict[str, Any]]:
+    """A change's questions: one, or a list asked in turn before its run is on show. After the
+    reveal the program marks only the first question's line, so a list holds no line question."""
+
+    listed = spec if isinstance(spec, list) else [spec]
+    if len(listed) > 1 and any(item.get("kind") == "line" for item in listed):
+        raise LabError(f"{where}: a line question stands alone; ask it as the change's only question")
+    return [_prediction(item, facts, source, f"{where} ask {i + 1}") for i, item in enumerate(listed)]
 
 
 def _prediction(spec: dict[str, Any], base: Facts, source: str, where: str) -> dict[str, Any]:

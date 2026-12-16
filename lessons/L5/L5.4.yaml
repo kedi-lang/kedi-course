@@ -57,6 +57,31 @@ variants:
       - "len(messages(1)) == 1"
       - "messages(1)[0]['text'].count('<image id=') == 1"
       - "kept(1) == 0"
+  - id: third-question
+    label: "Ask a third question about the cat, `[size] << How big is <<cat>>?`"
+    edits:
+      - find: "[color] << What color is <<cat>>?\n"
+        replace: "[color] << What color is <<cat>>?\n[size] << How big is <<cat>>?\n"
+    answers:
+      - {text: A cat.}
+      - {text: Black.}
+      - {text: Small.}
+    ask:
+      - kind: number
+        question: In the third request, how many times is the image attached?
+        of: "sum(m['text'].count('<image id=') for m in messages(2))"
+      - kind: number
+        question: And how many times in its newest message, the third question?
+        of: "messages(2)[-1]['text'].count('<image id=')"
+    explain: |
+      Once, and not in the newest message. The third request replays both earlier questions and
+      their answers; the image rides along in the first of them, as it did in the second request.
+      The third question only writes the ID, `How big is cat?`, so however long the conversation
+      grows, it carries one copy, sent again with every request.
+    assert:
+      - "requests == 3"
+      - "messages(2)[-1]['text'] == 'How big is cat?'"
+      - "[m['text'].count('<image id=') for m in messages(2)] == [1, 0, 0, 0, 0]"
   - id: other-image
     label: "Ask the second question about another image, `cat2.png`"
     edits:

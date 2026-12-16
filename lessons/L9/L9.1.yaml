@@ -52,11 +52,41 @@ variants:
     assert:
       - "stdout == 'The cat sat. Then it slept.\\n'"
       - "value == \"(['The ', 'cat ', 'sat. ', 'Then ', 'it ', 'slept.'], 'Cat sits, sleeps.')\""
+  - id: two-lines
+    label: The model writes the story on two lines
+    answers:
+      - {text: "The cat sat.\nThen it slept."}
+      - {text: "Cat sits, sleeps."}
+    ask:
+      - kind: number
+        question: How many pieces does the loop collect now?
+        of: "len(value.split(\"', '\"))"   # the pieces list's items, as the returned value shows them
+      - kind: number
+        question: "How many lines does `` > show: `story` `` print now?"
+        of: "stdout.count('\\n')"
+    explain: |
+      Still six pieces, one per word: the line break travels inside the third, `'sat.\n'`.
+      But `> show:` prints what arrives, the break included, so the story now takes two lines.
+      Pieces, loop passes and printed lines count different things: the provider's chunks, the
+      passes over them, and the line breaks in the text.
+    assert:
+      - "stdout == 'The cat sat.\\nThen it slept.\\n'"
+      - "value.startswith(\"(['The ', 'cat ', 'sat.\\\\n', 'Then ', 'it ', 'slept.'],\")"
   - id: plain
     label: "Drop `Stream` from the capture"
     edits:
       - find: "[story: Stream[str]] <<"
         replace: "[story] <<"
+    ask:
+      kind: choice
+      question: What does the loop collect now?
+      choices:
+        - text: The same six words as before.
+          when: "value.startswith(\"(['The ', 'cat '\")"
+        - text: "One character per pass: `'T'`, `'h'`, `'e'`, and on."
+          when: "value.startswith(\"(['T', 'h', 'e'\")"
+        - text: The whole story, in one piece.
+          when: "value.startswith(\"(['The cat sat.\")"
     explain: |
       The requests do not change: streaming changes how the answer comes back, not what Kedi
       sends. But `story` is now an ordinary `str`, ready only when the call has ended. `> show:`
