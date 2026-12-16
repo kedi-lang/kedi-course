@@ -172,6 +172,7 @@ def answering(browser) -> list[str]:
         page.keyboard.press("Enter")
         expect("several questions, the change's run still hidden", page.locator(".coach .swap").count(), 0)
         expect("several questions, no verdict counted yet", page.locator(".bar-end .score").inner_text(), "No answers yet")
+    expect("several questions, a question before the last is skipped", page.locator(".btn.alt").inner_text(), "Skip")
     page.reload()
     expect("several questions, a reload goes on at the third", "question 3 of 4" in page.locator(".coach .kicker").first.inner_text(), True)
     expect("several questions, still nothing counted", page.locator(".bar-end .score").inner_text(), "No answers yet")

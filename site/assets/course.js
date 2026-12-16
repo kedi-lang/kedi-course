@@ -987,7 +987,8 @@
           q.type === "line" ? h("p", { class: "hint" }, "You can also click the line in the program.") : null,
           q.parts ? h("p", { class: "hint" }, lab.shown ? "You can also click the part in a request on the right." : "You can also click the part in the base program's request.") : null,
           h("p", { class: "hint keys" }, q.type === "line" || q.type === "order" ? null : [h("kbd", {}, "1"), "–", h("kbd", {}, "9"), " answer, "], h("kbd", {}, "Enter"), " check")]);
-        alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, "Show me");
+        // Before a list's last question nothing is on show yet: the button passes the question by.
+        alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, several && nth < several.length - 1 ? "Skip" : "Show me");
         primary = h("button", { class: "btn go", type: "submit", form: "ask", "data-key": "go", disabled: s.pick === null && q.type !== "order" }, "Check");
       } else {
         const sw = isChange ? KC.swap(lab, step.v) : null;
