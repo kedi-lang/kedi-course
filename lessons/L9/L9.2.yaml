@@ -70,7 +70,7 @@ variants:
     assert:
       - "value == '[False, False, True]'"
   - id: capped
-    label: "Allow only scores 1 to 5"
+    label: "Allow only scores 1 to 5 with `Literal[1, 2, 3, 4, 5]`"
     edits:
       - find: "score: int"
         replace: "score: Literal[1, 2, 3, 4, 5]"
