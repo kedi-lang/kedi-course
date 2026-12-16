@@ -56,6 +56,13 @@ outro: |
   Markdown after the last lab: what the lesson showed, and what comes next.
 ```
 
+An assessment lesson (`assessment: true`, no `reverse:`) is read on the reader's own: new
+programs, each mixing rules from several lessons. Its labs may leave out `variants:` and give
+`predict:` as a list of questions about the base program. No verdict and no run shows until every
+question of the lesson has an answer; then its *Results* tab shows them all, and each lab its
+runs. The progress page counts it apart from the guided lessons ("On your own"). Every key comes
+from the harness, as everywhere else.
+
 ## A lab (`L3.1.yaml`)
 
 ```yaml

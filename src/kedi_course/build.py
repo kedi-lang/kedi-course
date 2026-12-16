@@ -315,13 +315,16 @@ def _check_keys(data: dict[str, Any], allowed: set[str], required: set[str], whe
         raise LabError(f"{where}: missing keys {sorted(missing)}")
 
 
-def build_lab(path: Path) -> dict[str, Any]:
+def build_lab(path: Path, assessment: bool = False) -> dict[str, Any]:
+    """One lab. In an assessment lesson a lab may ask several questions of its base program and
+    needs no changes: it is a new program to read, not one rule to vary."""
+
     raw = yaml.safe_load(path.read_text())
     where = f"{path.parent.name}/{path.name}"
     _check_keys(
         raw,
         {"id", "title", "intro", "base", "answers", "predict", "variants", "assert", "takeaway", "optional", "parallel"},
-        {"id", "title", "base", "predict", "variants"},
+        {"id", "title", "base", "predict"} if assessment else {"id", "title", "base", "predict", "variants"},
         where,
     )
     base_source = raw["base"].rstrip("\n") + "\n"
@@ -332,14 +335,15 @@ def build_lab(path: Path) -> dict[str, Any]:
         if not base.eval(expression, f"{where} assert"):
             raise LabError(f"{where}: assertion failed on the base program: {expression}")
 
-    prediction = _prediction(raw["predict"], base, base_source, where)
+    predictions = _asks(raw["predict"], base, base_source, where)
 
     variants = []
     editor = {"base": editor_notes(base_source)}
     seen_ids = set()
-    if not 2 <= len(raw["variants"]) <= 5:
+    entries = raw.get("variants") or []
+    if not (0 if assessment else 2) <= len(entries) <= 5:
         raise LabError(f"{where}: a lab has 2 to 5 variants")
-    for entry in raw["variants"]:
+    for entry in entries:
         vwhere = f"{where} variant {entry.get('id')!r}"
         _check_keys(entry, {"id", "label", "explain", "edits", "answers", "assert", "ask"}, {"id", "label", "explain"}, vwhere)
         if entry["id"] in seen_ids:
@@ -379,10 +383,11 @@ def build_lab(path: Path) -> dict[str, Any]:
         "takeaway": _md(raw.get("takeaway", "")),
         "hash": hashlib.sha256(content.encode()).hexdigest()[:12],
         "lines": highlight(base_source.rstrip("\n")),
-        "prediction": prediction,
+        "prediction": predictions[0],
+        "predictions": predictions,
         "facts": base.data,
         "variants": variants,
-        "questions": 1 + sum(len(variant.get("ask") or [None]) for variant in variants),   # its prediction, then each change's
+        "questions": len(predictions) + sum(len(variant.get("ask") or [None]) for variant in variants),   # its predictions, then each change's
         "editor": editor,
     }
 
@@ -484,8 +489,9 @@ def _guess(base: Facts, variant: Facts) -> str:
 
 
 def _asks(spec: dict[str, Any] | list[dict[str, Any]], facts: Facts, source: str, where: str) -> list[dict[str, Any]]:
-    """A change's questions: one, or a list asked in turn before its run is on show. After the
-    reveal the program marks only the first question's line, so a list holds no line question."""
+    """A run's questions (a change's `ask:`, or a lab's `predict:`): one, or a list asked in turn
+    before the run is on show. After the reveal the program marks only the first question's
+    line, so a list holds no line question."""
 
     listed = spec if isinstance(spec, list) else [spec]
     if len(listed) > 1 and any(item.get("kind") == "line" for item in listed):
@@ -558,9 +564,13 @@ def _md_inline(text: str) -> str:
 def build_lesson(directory: Path) -> dict[str, Any]:
     raw = yaml.safe_load((directory / "lesson.yaml").read_text())
     where = f"{directory.name}/lesson.yaml"
-    _check_keys(raw, {"id", "number", "title", "summary", "intro", "labs", "reverse", "outro"},
+    _check_keys(raw, {"id", "number", "title", "summary", "intro", "labs", "reverse", "outro", "assessment"},
                 {"id", "number", "title", "summary", "labs"}, where)
-    labs = [build_lab(directory / f"{lab_id}.yaml") for lab_id in raw["labs"]]
+    # An assessment lesson holds every verdict and run back until its end, and counts apart.
+    assessment = bool(raw.get("assessment"))
+    if assessment and raw.get("reverse"):
+        raise LabError(f"{where}: an assessment lesson has no closing lab; its end is the results")
+    labs = [build_lab(directory / f"{lab_id}.yaml", assessment) for lab_id in raw["labs"]]
     reverse = None
     if raw.get("reverse"):
         spec = raw["reverse"]
@@ -604,6 +614,7 @@ def build_lesson(directory: Path) -> dict[str, Any]:
         "outro": _md(raw.get("outro", "")),
         "labs": labs,
         "reverse": reverse,
+        "assessment": assessment,
     }
 
 
@@ -642,7 +653,7 @@ def _course_index(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if lesson["reverse"]:
             labs[lesson["id"] + ".R"] = labs[lesson["reverse"]["lab"]] + ":r"
             questions += lesson["reverse"]["questions"]
-        index.append({"id": lesson["id"], "number": lesson["number"], "title": lesson["title"], "questions": questions, "labs": labs})
+        index.append({"id": lesson["id"], "number": lesson["number"], "title": lesson["title"], "questions": questions, "labs": labs, "assessment": lesson["assessment"]})
     return index
 
 

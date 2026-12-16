@@ -1,0 +1,48 @@
+id: L11.4
+title: A fallback in a conversation
+intro: |
+  A program with history and a fallback asks three questions about a river. Luna's provider
+  fails on the second question, every try, and recovers after.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > fallback: anthropic/claude-sonnet-5-5
+  > history: enabled
+
+  [river] << Name a river in France.
+  [length] << How long is it?
+  [sea] << Which sea does it reach?
+  = <sea>
+answers:
+  - {text: The Loire.}
+  - {fail: 503}
+  - {fail: 503}
+  - {fail: 503}
+  - {text: "1,006 km."}
+  - {text: The Atlantic.}
+predict:
+  - kind: number
+    question: How many requests are sent?
+    of: requests
+    explain: Six. One for the first question, three tries on luna and one on sonnet for the second, one for the third.
+  - kind: choice
+    question: Which model gets the third question?
+    choices:
+      - text: Sonnet, which answered the second.
+        when: "models[-1] == 'anthropic/claude-sonnet-5-5'"
+      - text: Luna, the primary model.
+        when: "models[-1] == 'openai/gpt-6-luna'"
+    explain: Luna. The fallback answered one request; the next starts on the primary again.
+  - kind: choice
+    question: What does the third request hold of the second question?
+    choices:
+      - text: Nothing of it; the fallback's turn stays with sonnet.
+        when: "[m['text'] for m in messages(requests - 1)] == ['Name a river in France.', 'The Loire.', 'Which sea does it reach?']"
+      - text: "The question and sonnet's answer, `1,006 km.`"
+        when: "[m['text'] for m in messages(requests - 1)] == ['Name a river in France.', 'The Loire.', 'How long is it?', '1,006 km.', 'Which sea does it reach?']"
+      - text: The question three times, once per failed try.
+        when: "[m['text'] for m in messages(requests - 1)].count('How long is it?') == 3"
+    explain: The question and sonnet's answer. The history is the conversation's, whichever model answered a turn.
+assert:
+  - "requests == 6"
+takeaway: A fallback answers one request; the conversation keeps its answer, and the next request goes to the primary model again.

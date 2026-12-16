@@ -296,6 +296,14 @@ details.fold.gone > summary { color: var(--quiet); text-decoration: line-through
 @keyframes fade { from { opacity: 0; transform: translateY(5px); } }
 
 @media (max-width: 1180px) { .body { grid-template-columns: 348px minmax(0, 1fr) minmax(0, 1fr); } .lab-pick span { display: none; } }
+/* an assessment's results: the coach, then every answer across the workspace */
+.results-body .results-pane { grid-column: 2 / 4; }
+.results-pane .pane-body { overflow: auto; padding: 4px 24px 24px; }
+.result { max-width: 720px; padding: 18px 0 20px; border-bottom: 1px solid var(--line); }
+.result h3 { margin: 0 0 6px; font-size: 19px; }
+.result-change { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+.result .one { margin-top: 10px; }
+.result .btn { margin-top: 14px; }
 /* small screens: the workspace becomes two tabs, the coach a sheet under it */
 @media (max-width: 900px) {
   .body { display: flex; flex-direction: column; }
@@ -328,6 +336,7 @@ details.fold.gone > summary { color: var(--quiet); text-decoration: line-through
   .meter { margin-bottom: 6px; font-size: 12px; } .meter-size { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .meter .bar { margin: 4px 0 3px; }
   .meter-repeat { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .row { min-height: 30px; }
+  .results-pane .pane-body { padding: 0 14px 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .fade { animation: none; } }
 
@@ -434,7 +443,14 @@ a.btn { display: inline-grid; place-items: center; text-decoration: none; }
 .done-meter span { height: 100%; }
 .done-meter .right { background: var(--right); } .done-meter .wrong { background: var(--wrong); } .done-meter .shown { background: var(--quiet); }
 .bar-end .pct b { font-variant-numeric: tabular-nums; }
-.progress-view > .tally { margin: 0 0 10px; }
+.done-meter .held { background: var(--line-strong); }
+/* two scores side by side: the guided lessons and the one on your own */
+.scores { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.score-card { padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.score-card h3 { margin: 0; font: 700 18px "Bricolage Grotesque", sans-serif; }
+.score-card .sub { margin: 2px 0 10px; color: var(--muted); font-size: 13.5px; }
+.score-card .tally { margin: 0 0 10px; font-size: 15px; }
+.score-card.own { border-color: var(--line-strong); }
 .progress-list { margin: 18px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .progress-list li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px 12px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .progress-list .num { font: 750 18px "Bricolage Grotesque", sans-serif; color: var(--quiet); }
