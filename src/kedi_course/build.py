@@ -336,6 +336,9 @@ def build_lab(path: Path, assessment: bool = False) -> dict[str, Any]:
             raise LabError(f"{where}: assertion failed on the base program: {expression}")
 
     predictions = _asks(raw["predict"], base, base_source, where)
+    for prediction in predictions:
+        if prediction["kind"] == "number" and not 0 <= prediction["answer"] <= 9:
+            raise LabError(f"{where}: a prediction's number answer is 0 to 9, the page's control; this one is {prediction['answer']}")
 
     variants = []
     editor = {"base": editor_notes(base_source)}

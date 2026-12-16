@@ -100,10 +100,12 @@
   KC.sum = (tallies) => tallies.reduce((a, t) => ({ questions: a.questions + t.questions, right: a.right + t.right, wrong: a.wrong + t.wrong, shown: a.shown + t.shown, held: a.held + t.held }),
     { questions: 0, right: 0, wrong: 0, shown: 0, held: 0 });
   KC.percent = (t) => Math.round((100 * (t.right + t.wrong + t.shown + t.held)) / t.questions);
-  KC.tallyText = function (t, where) {
+  KC.tallyText = function (t, where, skipped) {
     const answered = t.right + t.wrong;
     const here = where ? " " + where : "";
-    const looked = t.shown ? "You looked at " + KC.count(t.shown, "answer") + (answered ? "" : here) + " without guessing." : "";
+    const looked = !t.shown ? ""
+      : skipped ? "You skipped " + KC.count(t.shown, "question") + (answered ? "" : here) + "."
+      : "You looked at " + KC.count(t.shown, "answer") + (answered ? "" : here) + " without guessing.";
     if (!answered) return looked || "No answers yet" + here + ".";
     return ["You answered " + answered + " of " + KC.count(t.questions, "question") + here + ": " + t.right + " right, " + t.wrong + " wrong.", looked].join(" ").trim();
   };
@@ -124,10 +126,11 @@
     const card = function (kind, title, sub, list, where) {
       if (!list.length) return null;
       const t = KC.sum(list.map((row) => row.t));
-      const waiting = t.held && !(t.right + t.wrong + t.shown);
+      const own = kind === "own";
+      const waiting = own && t.held && !(t.right + t.wrong + t.shown);
       return h("section", { class: "score-card " + kind },
         h("h3", {}, title), h("p", { class: "sub" }, span(list) + ": " + sub),
-        h("p", { class: "tally" }, waiting ? "You answered " + t.held + " of " + KC.count(t.questions, "question") + ". The results come at the end of the lesson." : KC.tallyText(t, where)),
+        h("p", { class: "tally" }, waiting ? "You answered " + t.held + " of " + KC.count(t.questions, "question") + ". The results come at the end of the lesson." : KC.tallyText(t, where, own)),
         KC.doneMeter(t, title));
     };
     return h("div", { class: "progress-view" },
@@ -142,7 +145,7 @@
           KC.doneMeter(t, "Lesson " + lesson.number),
           h("p", {}, t.right + t.wrong + t.shown
             ? t.right + " right, " + t.wrong + " wrong" + (t.shown ? ", " + t.shown + " shown" : "") + ", of " + KC.count(t.questions, "question") + "."
-            : t.held ? t.held + " of " + KC.count(t.questions, "question") + " answered; the results come at the end."
+            : t.held ? (lesson.assessment ? t.held + " of " + KC.count(t.questions, "question") + " answered; the results come at the end." : "Started; " + KC.count(t.questions, "question") + " in all.")
             : "Not started: " + KC.count(t.questions, "question") + ".")))));
   };
 
@@ -909,6 +912,7 @@
   const peek = (id) => store[id] || { base: null, seen: {}, hold: {} };
   const programs = () => LABS.filter((e) => !e.results);
   const heldCount = () => programs().reduce((n, e) => n + Object.keys(peek(e.id).hold).length, 0);
+  const unanswered = () => programs().reduce((n, e) => n + stepsOf(e.lab).reduce((m, st) => m + recordsOf(peek(e.id), st).filter((r) => !r).length, 0), 0);
   const resultsOut = () => programs().every((e) => stepsOf(e.lab).every((st) => !st.qs || committed(peek(e.id), st)));
   const isOpen = (s, step) => step.t === "read" || step.t === "keep" || !!recordOf(s, step);
   // The panel is linear: no step past the first unanswered question.
@@ -945,7 +949,8 @@
     if (s.browse !== undefined) return { edit: byId(s.browse), run: byId(s.browse), open: true, banner: false, browsing: true };
     if (step.t === "change") {
       const done = committed(s, step);
-      return { edit: step.v, run: done ? step.v : null, open: true, banner: !done, browsing: false };
+      const open = done || !ASSESSMENT || !!s.base;   // on your own, no run before the results
+      return { edit: step.v, run: done ? step.v : null, open, banner: open && !done, browsing: false };
     }
     return { edit: null, run: null, open: !!s.base, banner: false, browsing: false };
   }
@@ -1277,7 +1282,7 @@
   function results(land) {
     const head = h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ": results");
     if (!resultsOut()) {
-      const left = INDEX.questions - heldCount();
+      const left = unanswered();
       return {
         body: [head, h("h1", land, left ? KC.count(left, "question") + " still to answer" : "Every answer is in"),
           h("p", { class: "prose" }, left
@@ -1290,7 +1295,7 @@
     const t = lessonTally();
     return {
       body: [head, h("h1", land, t.right + " of " + KC.count(t.questions, "question") + " right"),
-        h("p", { class: "tally" }, KC.tallyText(t, "on your own")),
+        h("p", { class: "tally" }, KC.tallyText(t, "on your own", true)),
         h("div", { class: "prose", html: LESSON.outro }),
         LESSON.next ? null : [h("h2", { class: "display course-end" }, "The whole course"),
           KC.progressView(LESSON.course, LESSON.version, { id: LESSON.id, labs: keptLabs() }, "../")]],

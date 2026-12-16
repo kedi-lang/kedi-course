@@ -38,6 +38,8 @@ def drive(page, url):
             else:
                 page.locator(".btn.go").click()
             steps += 1
+            if page.locator('.coach[data-held="true"]').count() and page.locator(".rq").count():
+                errors.append(f"lab {index} step {coach.get_attribute('data-step')}: a run on show before the results")
             if page.evaluate(WIDE):
                 errors.append(f"lab {index} step {coach.get_attribute('data-step')}: wider than the screen")
         else:

@@ -2,7 +2,7 @@ id: L11.2
 title: A haiku, piece by piece
 intro: |
   The program streams a haiku and shows each piece on a line of its own, counting the passes.
-  The model's haiku has three lines.
+  The model's haiku has three short lines, and this provider sends it one word per piece.
 base: |
   > adapter: pydantic
   > model: openai/gpt-6-luna
@@ -16,18 +16,19 @@ base: |
 
   = `count`
 answers:
-  - {text: "Soft rain on the roof\nPuddles gather by the door\nThe cat stays inside"}
+  - {text: "Rain falls\nPuddles grow\nCat stays"}
 predict:
   - kind: number
-    question: The haiku has 14 words. How many passes does the loop make?
+    question: The haiku has six words. How many passes does the loop make?
     of: "len([line for line in stdout.split('\\n') if line])"
-    explain: Fourteen, one per piece, and here a piece is a word.
+    explain: Six, one per piece, and here a piece is a word.
   - kind: number
     question: How many lines does the program print?
     of: "stdout.count('\\n')"
     explain: |
-      Sixteen. `> show:` ends every piece with a line break, and two pieces, `roof` and `door`,
-      already end with the haiku's own, so they print an empty line after them.
+      Eight. `> show:` ends every piece with a line break, and two pieces, `falls` and `grow`,
+      already end with the haiku's own, so each prints an empty line after it.
 assert:
-  - "value == '14'"
+  - "value == '6'"
+  - "stdout.count('\\n') == 8"
 takeaway: Passes count pieces, and printed lines count line breaks; a piece can carry one of its own.
