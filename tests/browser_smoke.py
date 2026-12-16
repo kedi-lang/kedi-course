@@ -45,6 +45,31 @@ def drive(page, url):
     return labs, steps, errors
 
 
+# A derived question whose key disagrees with what the page shows of the two runs: the "Still /
+# Changed" line, what the program printed, or the message it ended with.
+CONTRADICTIONS = """() => {
+  const PARTS = ["system", "messages", "schema", "tools"];
+  const message = (facts) => (facts.outcome.message || "").replace(/\\bline \\d+/g, "line");
+  const out = [];
+  for (const lab of KC.data.labs) {
+    const qs = KC.questions(lab);
+    lab.variants.forEach((v, k) => {
+      const q = qs[k];
+      if (!q || q.kind === "ask") return;
+      const sw = KC.swap(lab, v);
+      const parts = new Set();
+      KC.compare(lab.facts, v.facts).requests.forEach((c) => c.changed.filter((p) => PARTS.includes(p)).forEach((p) => parts.add(p)));
+      const quiet = sw.same && (lab.facts.stdout || "") === (v.facts.stdout || "") && message(lab.facts) === message(v.facts);
+      if (q.kind === "effect" && ((q.answer === 0) !== (quiet && !parts.size) || (q.answer === 1) !== (quiet && parts.size > 0)))
+        out.push(lab.id + " " + v.id + ": effect key " + q.answer + " against " + JSON.stringify(sw.changed));
+      if (q.kind === "part" && JSON.stringify(q.answer < PARTS.length ? [PARTS[q.answer]] : []) !== JSON.stringify([...parts]))
+        out.push(lab.id + " " + v.id + ": part key " + q.answer + " against " + JSON.stringify([...parts]));
+    });
+  }
+  return out;
+}"""
+
+
 def answering(browser) -> list[str]:
     """Answer one question of each kind, right and wrong, and reload in the middle of a lab."""
 
@@ -162,6 +187,7 @@ def main() -> int:
             for directory in sorted(SITE.glob("L*"), key=lambda d: int(d.name[1:])):
                 page = context.new_page()
                 labs, steps, errors = drive(page, (directory / "index.html").as_uri())
+                errors += page.evaluate(CONTRADICTIONS)
                 page.close()
                 print(f"{width} {directory.name}: labs={labs} steps={steps} errors={errors}")
                 failed = failed or bool(errors) or not labs

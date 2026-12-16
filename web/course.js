@@ -182,20 +182,68 @@
     };
   };
   const KEYS = ["system", "messages", "schema", "tools", "answer"];
+  // Which base request each request of a run is read against (an index, or null for a new one).
+  // A request to the same model with the same contents (KEYS) pairs with that base request, at
+  // its own position if it can, so the same requests in another order read as the same; the
+  // rest pair in order with the base requests left.
+  KC.pairs = function (base, run) {
+    const sig = (req) => JSON.stringify([req.model].concat(KEYS.map((key) => (req[key] === undefined ? null : req[key]))));
+    const theirs = base.requests.map(sig);
+    const pair = run.requests.map(() => null);
+    const used = new Set();
+    const take = (i, j) => { pair[i] = j; used.add(j); };
+    run.requests.forEach((req, i) => { if (i < theirs.length && theirs[i] === sig(req)) take(i, i); });
+    run.requests.forEach((req, i) => {
+      if (pair[i] !== null) return;
+      const j = theirs.findIndex((other, k) => !used.has(k) && other === sig(req));
+      if (j >= 0) take(i, j);
+    });
+    const left = theirs.map((_, j) => j).filter((j) => !used.has(j));
+    run.requests.forEach((req, i) => { if (pair[i] === null && left.length) take(i, left.shift()); });
+    return pair;
+  };
   KC.compare = function (base, run) {
+    const pair = KC.pairs(base, run);
     const requests = run.requests.map(function (req, i) {
-      const old = base.requests[i];
-      if (!old) return { status: "new", changed: [] };
-      const view = KC.request(req, old);
+      const from = pair[i];
+      if (from === null) return { status: "new", changed: [], from };
+      const view = KC.request(req, base.requests[from]);
       const changed = KEYS.filter((key) => view[key].changed);
-      return { status: changed.length ? "changed" : "same", changed };
+      return { status: changed.length ? "changed" : "same", changed, from };
     });
     return {
       requests,
-      gone: Math.max(0, base.requests.length - run.requests.length),
+      gone: base.requests.length - pair.filter((from) => from !== null).length,
       outcome: !same(base.outcome, run.outcome),
     };
   };
+  // The requests a run sends together, by number; a run that sends one at a time has none.
+  const groupOf = (facts, i) => (facts.requests[i].group === undefined ? "i" + i : facts.requests[i].group);
+  const together = function (facts) {
+    const by = new Map();
+    facts.requests.forEach((req, i) => by.set(groupOf(facts, i), (by.get(groupOf(facts, i)) || []).concat(i + 1)));
+    return [...by.values()].filter((group) => group.length > 1);
+  };
+  const timing = function (facts) {
+    const groups = together(facts), n = facts.requests.length;
+    if (!groups.length) return "one at a time";
+    if (groups.length === 1 && groups[0].length === n) return "all " + n + " together";
+    return groups.map((g) => "requests " + g.slice(0, -1).join(", ") + " and " + g[g.length - 1] + " together").join("; ");
+  };
+  // Do two requests both runs send go out together in one run and apart in the other?
+  KC.regrouped = function (base, run) {
+    const pair = KC.pairs(base, run);
+    for (let i = 0; i < run.requests.length; i++) {
+      for (let j = i + 1; j < run.requests.length; j++) {
+        if (pair[i] === null || pair[j] === null) continue;
+        if ((groupOf(run, i) === groupOf(run, j)) !== (groupOf(base, pair[i]) === groupOf(base, pair[j]))) return true;
+      }
+    }
+    return false;
+  };
+  // Request numbers inside requests sent together are only the build's order, so a run with any
+  // concurrency is never described as one request taking another's place.
+  KC.concurrent = (base, run) => !!(together(base).length || together(run).length);
   KC.outcome = function (facts) {
     const o = facts.outcome;
     if (o.kind === "value") return { ok: true, value: o.value };
@@ -214,11 +262,16 @@
     const cmp = KC.compare(lab.facts, variant.facts);
     const names = { system: "instructions", messages: "messages", schema: "answer schema", tools: "tools", answer: "the model's answer" };
     const changed = [];
+    const sequential = !KC.concurrent(lab.facts, variant.facts);
     cmp.requests.forEach(function (c, i) {
+      const was = sequential && c.from !== null && c.from !== i ? " (request " + (c.from + 1) + " before)" : "";
       if (c.status === "new") changed.push("request " + (i + 1) + " is new");
-      else if (c.status === "changed") changed.push("request " + (i + 1) + ": " + c.changed.map((key) => names[key]).join(", "));
+      else if (c.status === "changed") changed.push("request " + (i + 1) + was + ": " + c.changed.map((key) => names[key]).join(", "));
     });
     if (cmp.gone) changed.push(KC.count(cmp.gone, "request") + " no longer sent");
+    if (KC.regrouped(lab.facts, variant.facts)) changed.push("timing: " + timing(lab.facts) + " before, " + timing(variant.facts) + " now");
+    const moved = sequential ? cmp.requests.map((c, i) => (c.status === "same" && c.from !== i ? "request " + (i + 1) + " was request " + (c.from + 1) : null)).filter(Boolean) : [];
+    if (moved.length) changed.push(changed.length ? moved.join(", ") : "the order: the same requests go out, " + moved.join(", "));
     const before = KC.brief(lab.facts);
     const now = KC.brief(variant.facts);
     return { before, now, same: before === now, changed };
@@ -285,8 +338,9 @@
   const PART_NAMES = { system: "The instructions", messages: "The messages", schema: "The answer schema", tools: "The tools offered" };
   function changedParts(base, run) {
     const hit = new Set();
+    const pair = KC.pairs(base, run);
     run.requests.forEach(function (req, i) {
-      const view = KC.request(req, base.requests[i]);
+      const view = KC.request(req, pair[i] === null ? undefined : base.requests[pair[i]]);
       PARTS.forEach((part) => { if (view[part].changed) hit.add(part); });
     });
     return PARTS.filter((part) => hit.has(part));
@@ -353,15 +407,20 @@
         prompt: "Where does this program stop? Click a line, or say it runs to the end." };
     }
 
+    const message = (facts) => (facts.outcome.message || "").replace(/\bline \d+/g, "line");
     const sameDoing = n === base.requests.length && ending(base).key === ending(run).key && base.stdout === run.stdout;
     // What the model receives changed only if a request differs: two runs that send the same
     // requests, or none at all, and end the same way change nothing here.
     const sameRequests = n === base.requests.length && changedParts(base, run).length === 0;
-    out.effect = { kind: "effect", type: "choice",
-      options: ["Nothing changes.",
-        "Only what the model receives changes. The program prints and returns the same.",
-        "What the program does changes: its result, what it prints, or how many requests it sends."],
-      answer: sameDoing ? (sameRequests ? 0 : 1) : 2, prompt: "What does this change do?" };
+    // None of the three options can say "the same requests at another time" or "the same failure
+    // with another message", so a change like that is not asked this.
+    if (!KC.regrouped(base, run) && !(sameDoing && message(base) !== message(run))) {
+      out.effect = { kind: "effect", type: "choice",
+        options: ["Nothing changes.",
+          "Only what the model receives changes. The program prints and returns the same.",
+          "What the program does changes: its result, what it prints, or how many requests it sends."],
+        answer: sameDoing ? (sameRequests ? 0 : 1) : 2, prompt: "What does this change do?" };
+    }
     return out;
   }
 
@@ -1077,7 +1136,7 @@
     if (openAt >= n || (partPick && openAt < 0)) openAt = 0;
     const items = facts.requests.map(function (req, i) {
       const c = cmp ? cmp.requests[i] : null;
-      const old = variant && c.status !== "new" ? lab.facts.requests[i] : null;
+      const old = variant && c.status !== "new" ? lab.facts.requests[c.from] : null;
       const isOpen = i === openAt;
       const last = req.messages[req.messages.length - 1];
       const together = facts.requests.filter((other) => other.group === req.group).length > 1;
@@ -1086,6 +1145,7 @@
           onclick: () => { s.tab = isOpen && !partPick ? -1 : i; s.tool = null; draw(); } },
           h("span", { class: "rq-n" }, i + 1),
           h("span", { class: "rq-title" }, "Request " + (i + 1), c && c.status !== "same" ? h("span", { class: "tag" }, c.status) : null,
+            c && c.from !== null && c.from !== i && !KC.concurrent(lab.facts, facts) ? h("span", { class: "tag plain" }, "was request " + (c.from + 1)) : null,
             together ? h("span", { class: "tag plain" }, "sent together") : null),
           isOpen ? h("span", { class: "rq-brief mono" }, "to " + req.model)
                  : h("span", { class: "rq-brief" }, h("b", {}, (last.role === "tool" ? "tool result" : last.role) + ": "), clip(last.text, 90)),
