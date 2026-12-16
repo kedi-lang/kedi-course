@@ -22,6 +22,7 @@ reverse:
   target: spec-text
   question: This program sent the request shown here. Which one change to the base program did that?
   explain: Only the image is attached, and the spec's words sit inside the sentence. That is `<spec>`, a substitution, where the base had the reference `<<spec>>`.
+  evidence_explain: "The messages: `<attachments>` holds only the image, and the spec's words are in the sentence. The two other changes still attach a document beside the image."
 outro: |
   `<x>` writes one fixed text form per type, taken from the data and not from how Python
   prints it. `<<x>>` attaches the content once per prompt, under the

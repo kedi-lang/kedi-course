@@ -21,6 +21,7 @@ reverse:
     Wrapping the expression in `<...>`, with no colon after it, turns it into a claim. Python
     still evaluates it first, so the model is asked whether `true` is true. Deleting the colon
     alone fails before anything is sent.
+  evidence_explain: "The messages: the model is asked `Claim: true`. A claim written in words would have reached it as `Ankara has more than 5000000 residents`; here Python worked the comparison out first."
 outro: |
   A procedure sends nothing until it is called, and every call runs its body again: each
   template the body reaches is one request.

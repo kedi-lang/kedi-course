@@ -149,10 +149,21 @@ def answering(browser) -> list[str]:
     page.locator(".btn.go").click()
     expect("nothing sent, nothing changes", verdict(), "Right.")
 
-    # the progress page counts the answers above: three right and two wrong
+    # a closing lab: which change it was, then the part of its request that shows it, clicked
+    page.goto((SITE / "L6/index.html").as_uri() + "#L6.R")
+    page.locator(".btn.go").click()
+    page.locator(".coach .opt").nth(page.evaluate("KC.data.reverse.answer")).click()
+    page.locator(".btn.go").click()
+    expect("closing lab, the change", verdict(), "Right.")
+    page.locator(".btn.go").click()
+    page.locator('[data-key="part:' + page.evaluate("KC.data.reverse.evidence") + '"]').first.click()
+    page.locator(".btn.go").click()
+    expect("closing lab, the part that shows it", verdict(), "Right.")
+
+    # the progress page counts the answers above: five right and two wrong
     page.goto((SITE / "progress.html").as_uri())
     tally = page.locator(".progress-view > .tally").inner_text()
-    expect("progress, right and wrong", tally.split(": ")[1].split(".")[0], "3 right, 2 wrong")
+    expect("progress, right and wrong", tally.split(": ")[1].split(".")[0], "5 right, 2 wrong")
     page.close()
     return problems
 

@@ -15,14 +15,14 @@ intro: |
   whether it ran.
 labs: [L6.1, L6.2, L6.3, L6.4, L6.5, L6.6, L6.7]
 reverse:
-  lab: L6.4
-  target: direct
-  question: This program sent the request shown here and then stopped. Which one change to the base program did that?
+  lab: L6.1
+  target: no-use
+  question: This program sent the request shown here and returned `'Paris'`. Which one change to the base program did that?
   explain: |
-    The call was denied for want of a policy, so no `> approval:` line was added and the tool is
-    still `mutating`. The denial failed the statement instead of going back to the model, and the
-    answer's schema carries `kedi_tool_calls`. That is direct mode: Kedi checks the calls in the
-    model's only answer, so no later request exists to report the denial in.
+    Nothing printed, so the tool's body never ran, and the request gave the model no way to ask
+    for it: without `> use: lookup` the procedure is not offered at all. When the model simply
+    asks for no call, nothing prints either, but the request still offers one.
+  evidence_explain: "The answer schema: it holds only `city`. In the changes that keep `> use: lookup` it also carries `kedi_tool_calls`, the list a direct-mode model fills in to ask for a call."
 outro: |
   In direct mode a tool runs after the model's last word: its result can go into the program
   with `[x @tool]`, never back to the model. An agent reads each result, and it can correct its

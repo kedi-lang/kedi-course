@@ -17,9 +17,13 @@ intro: |
 labs: [L10.1, L10.2]
 reverse:
   lab: L10.2
-  target: no-history
+  target: reference
   question: This program sent the requests shown here. Which one change to the base program did that?
-  explain: "The last request carries only its own question, so the program's calls no longer share a conversation. That is the base without `> history: enabled`; the session's turn was never in it either way."
+  explain: |
+    The session's request starts with an `<attachments>` block holding the program's `Welcome.`,
+    and its sentence only names it: the session's input references `<<reply>>`. Turning history
+    on in the session's profile would have left that request as it was.
+  evidence_explain: "The messages of the second request, the session's: a `<document id=\"reply\">` holding `Welcome.` comes before `My name is Ada.`"
 outro: |
   A text session runs each turn as an ordinary call with its profile, in a conversation that
   belongs to the session: every turn carries the ones before it, whatever `> history:` says, and

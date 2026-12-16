@@ -44,9 +44,14 @@ intro: |
 labs: [L3.1, L3.2]            # order of the lesson's tabs; `optional: true` marks a lab's tab
 reverse:                       # the closing "work backwards" lab (one per lesson)
   lab: L3.1                    # a lab of this lesson
-  target: retry                # one of its variant ids; its result must differ from every other variant's
+  target: retry                # one of its variant ids; its result must differ from every other variant's,
+                               # and another variant must send as many requests, end and print as it does,
+                               # so that only the requests decide (the build checks both)
   question: Which one change to the base program gave these requests?
   explain: Inline markdown shown after the reader picks.
+  evidence_explain: Inline markdown. Required when one part of the requests (instructions,
+                    messages, schema, tools, the model's answer) tells the target from every
+                    look-alike: the reader is then asked that part too. Leave it out otherwise.
 outro: |
   Markdown after the last lab: what the lesson showed, and what comes next.
 ```

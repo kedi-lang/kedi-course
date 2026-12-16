@@ -398,7 +398,7 @@ def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool
     unused = list(answers or [])
 
     def resolver(name: str) -> FunctionModel:
-        def take(messages: list[Any], info: AgentInfo) -> Any:
+        def take(messages: list[Any], info: AgentInfo, streamed: bool) -> Any:
             asked = _last_user_text(messages)
             with recording.lock:
                 found = next((s for s in unused if _meant_for(s, asked) and _fits(_without_for(s), info)), None)
@@ -407,7 +407,7 @@ def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool
                 spec = _without_for(found)
                 if recording.in_flight == 0:
                     recording.group += 1
-                recording.events.append(("call", (name, list(messages), info, recording.group, spec)))
+                recording.events.append(("call", (name, list(messages), info, recording.group, spec, streamed)))
                 recording.in_flight += 1
                 recording.max_in_flight = max(recording.max_in_flight, recording.in_flight)
             return spec
@@ -417,7 +417,7 @@ def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool
                 recording.in_flight -= 1
 
         def respond(messages: list[Any], info: AgentInfo) -> ModelResponse:
-            spec = take(messages, info)
+            spec = take(messages, info, streamed=False)
             try:
                 if parallel:
                     time.sleep(0.05)  # Long enough for requests sent together to overlap.
@@ -429,7 +429,7 @@ def _run(source: str, answers: list[Any] | None, cwd: str | None, parallel: bool
             # A streamed request gets the same scripted answer, in pieces: text word by word,
             # a structured answer as fragments of its JSON. {fail: 503, after: "Once "} sends
             # that text first, then fails.
-            spec = take(messages, info)
+            spec = take(messages, info, streamed=True)
             try:
                 if _is_control(spec) and "fail" in spec and "after" in spec:
                     yield str(spec["after"])
@@ -502,16 +502,17 @@ def _instruction_parts(parts: list[Any]) -> list[dict[str, str]]:
     return [{"part": part.identity, "text": str(part.content)} for part in parts]
 
 
-def _scripted(spec: Any, model: str) -> Any:
+def _scripted(spec: Any, model: str, streamed: bool) -> Any:
     """What came back for a request, as the lab scripted it (None when it was synthetic): the
     model's answer, or the status and body of a failed request. In direct mode an answer is the
-    whole answer, ``kedi_tool_calls`` included."""
+    whole answer, ``kedi_tool_calls`` included. A failure's `after` text is sent only on a
+    streamed request; one that does not stream simply fails."""
 
     if spec is None:
         return None
     if _is_control(spec) and "fail" in spec:
         failed = {"fail": int(spec["fail"]), "body": _error_body(spec, model)}
-        return {**failed, "after": spec["after"]} if "after" in spec else failed
+        return {**failed, "after": spec["after"]} if "after" in spec and streamed else failed
     if _is_control(spec):
         answer: dict[str, Any] = {}
         if "text" in spec:
@@ -532,7 +533,7 @@ def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[
         if kind == "render":
             renders.append(item)
             continue
-        name, raw_messages, info, group, spec = item
+        name, raw_messages, info, group, spec, streamed = item
         messages = _messages(raw_messages, {tool.name for tool in info.output_tools})
         render = _render_for(renders, messages)
         schema = render.output_json_schema if render is not None else None
@@ -551,7 +552,7 @@ def _facts(recording: _Recording, outcome: dict[str, Any], stdout: str) -> dict[
                     for tool in info.function_tools
                 ],
                 "schema": _as_intended(schema),
-                "answer": _scripted(spec, name),
+                "answer": _scripted(spec, name, streamed),
                 "group": group,
             }
         )

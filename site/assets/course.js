@@ -796,6 +796,13 @@
     const reverse = LESSON.reverse;
     LABS.push({ id: LESSON.id + ".R", lesson: LESSON, reverse: true, lab: Object.assign({}, from, {
       id: LESSON.id + ".R", title: "Work backwards", hash: from.hash + ":r", variants: [], shown: from.variants[reverse.answer],
+      questions: reverse.questions,
+      // Where the requests tell that change from the ones that send as many and end the same way.
+      evidence: reverse.evidence ? { kind: "evidence", type: "choice", parts: ["system", "messages", "schema", "tools"],
+        options: ["The instructions", "The messages", "The answer schema", "The tools offered", "The model's answer"],
+        answer: ["system", "messages", "schema", "tools", "answer"].indexOf(reverse.evidence),
+        prompt: "Which part of the requests tells you it was that change?" } : null,
+      evidenceExplain: reverse.evidence_explain,
       intro: "<p>The requests on the right came from lab " + from.id.slice(1) + "'s program after one of its changes. The program shown is the base one. Read the requests, then say which change it was.</p>",
       prediction: { kind: "choice", question: reverse.question, choices: reverse.choices.map((text) => ({ text })), answer: reverse.answer, explain: reverse.explain },
     }) });
@@ -833,10 +840,10 @@
   const lessonTally = () => KC.lessonTally(INDEX, LESSON.version, keptLabs());
 
   function stepsOf(lab) {
-    return [{ t: "read" }, { t: "predict" }].concat(lab.variants.map((v, k) => ({ t: "change", k, v })), [{ t: "keep" }]);
+    return [{ t: "read" }, { t: "predict" }].concat(lab.evidence ? [{ t: "evidence" }] : [], lab.variants.map((v, k) => ({ t: "change", k, v })), [{ t: "keep" }]);
   }
-  const recordOf = (s, step) => (step.t === "predict" ? s.base : step.t === "change" ? s.seen[step.v.id] || null : null);
-  const questionOf = (lab, step) => (step.t === "predict" ? KC.baseQuestion(lab) : step.t === "change" ? KC.questions(lab)[step.k] : null);
+  const recordOf = (s, step) => (step.t === "predict" ? s.base : step.t === "change" ? s.seen[step.v.id] || null : step.t === "evidence" ? s.seen.evidence || null : null);
+  const questionOf = (lab, step) => (step.t === "predict" ? KC.baseQuestion(lab) : step.t === "change" ? KC.questions(lab)[step.k] : step.t === "evidence" ? lab.evidence : null);
   const isOpen = (s, step) => step.t === "read" || step.t === "keep" || !!recordOf(s, step);
   // The panel is linear: no step past the first unanswered question.
   const reach = (lab, s) => { const list = stepsOf(lab); const i = list.findIndex((step) => !isOpen(s, step)); return i < 0 ? list.length - 1 : i; };
@@ -856,7 +863,7 @@
     if (q && q.type === "order" && s.pick === null) s.pick = q.items.map((item) => item.id);
     if (!q || recordOf(s, step) || (!shown && s.pick === null)) return;
     const record = { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) };
-    if (step.t === "predict") s.base = record; else s.seen[step.v.id] = record;
+    if (step.t === "predict") s.base = record; else if (step.t === "evidence") s.seen.evidence = record; else s.seen[step.v.id] = record;
     s.pick = null; s.tab = null; s.tool = null; s.browse = undefined;   // the answer shows its own run
     pane = "model";
     draw();
@@ -894,6 +901,7 @@
           h("button", { class: "theme", type: "button", "data-key": "theme", onclick: () => { KC.toggleTheme(); draw(); } }, document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"))),
       h("div", { class: "segs", role: "group", "aria-label": "Steps of " + (entry.reverse ? "the closing lab" : "lab " + no(entry.id)) },
         seg("Prediction", s.base, 1, step.t === "read" || step.t === "predict"),
+        entry.lab.evidence ? seg("Evidence", s.seen.evidence || null, 2, step.t === "evidence") : null,
         entry.lab.variants.map((v, k) => seg("Change " + (k + 1), s.seen[v.id], 2 + k, step.v === v)),
         seg("Takeaway", null, list.length - 1, step.t === "keep")));
   }
@@ -919,7 +927,7 @@
           h("h1", Object.assign({}, land, { html: lab.title })), h("div", { class: "prose", html: lab.intro })];
       primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Start");
     } else if (step.t === "keep") {
-      const labTally = KC.tally([s.base].concat(Object.values(s.seen)), 1 + lab.variants.length);
+      const labTally = KC.tally([s.base].concat(Object.values(s.seen)), lab.questions);
       body = entry.reverse
         ? [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ": what it showed"),
           h("h1", land, LESSON.title), h("div", { class: "prose", html: LESSON.outro }),
@@ -938,14 +946,14 @@
           : h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons");
     } else {
       const isChange = step.t === "change";
-      const head = [h("p", { class: "kicker keep-on-peek" }, isChange ? "Change " + (step.k + 1) + " of " + lab.variants.length : entry.reverse ? "Which change was it?" : "Predict"),
+      const head = [h("p", { class: "kicker keep-on-peek" }, isChange ? "Change " + (step.k + 1) + " of " + lab.variants.length : step.t === "evidence" ? "What shows it?" : entry.reverse ? "Which change was it?" : "Predict"),
         isChange ? h("h1", Object.assign({}, land, { html: step.v.label })) : h("h1", Object.assign({}, land, { html: q.prompt }))];
       if (asking) {
         body = head.concat([
           isChange ? h("p", { class: "ask", html: q.prompt }) : null,
           h("form", { id: "ask", onsubmit: (event) => { event.preventDefault(); answer(entry); } }, control(lab, q, s, step.v || null)),
           q.type === "line" ? h("p", { class: "hint" }, "You can also click the line in the program.") : null,
-          q.parts ? h("p", { class: "hint" }, "You can also click the part in the base program's request.") : null,
+          q.parts ? h("p", { class: "hint" }, lab.shown ? "You can also click the part in a request on the right." : "You can also click the part in the base program's request.") : null,
           h("p", { class: "hint keys" }, q.type === "line" || q.type === "order" ? null : [h("kbd", {}, "1"), "–", h("kbd", {}, "9"), " answer, "], h("kbd", {}, "Enter"), " check")]);
         alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, "Show me");
         primary = h("button", { class: "btn go", type: "submit", form: "ask", "data-key": "go", disabled: s.pick === null && q.type !== "order" }, "Check");
@@ -957,7 +965,7 @@
           sw ? h("p", { class: "swap" }, sw.same
             ? [h("span", {}, h("b", {}, "Still: "), sw.now), h("span", {}, h("b", {}, "Changed: "), sw.changed.length ? sw.changed.join("; ") : "nothing in the requests")]
             : [h("span", {}, h("b", {}, "Before: "), sw.before), h("span", {}, h("b", {}, "Now: "), sw.now)]) : null,
-          h("div", { class: "prose", html: "<p>" + (isChange ? step.v.explain : lab.prediction.explain) + "</p>" })]);
+          h("div", { class: "prose", html: "<p>" + (isChange ? step.v.explain : step.t === "evidence" ? lab.evidenceExplain : lab.prediction.explain) + "</p>" })]);
         primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Continue");
       }
     }
@@ -1130,7 +1138,7 @@
     const o = KC.outcome(facts);
     const n = facts.requests.length;
     const sw = variant ? KC.swap(lab, variant) : null;
-    const partPick = asking && q.parts && view.banner ? q : null;
+    const partPick = asking && q.parts && (view.banner || lab.shown) ? q : null;
     // Open the first request a change touched; the reader may open another, or close them all.
     let openAt = s.tab === null ? (cmp ? Math.max(0, cmp.requests.findIndex((c) => c.status !== "same")) : 0) : s.tab;
     if (openAt >= n || (partPick && openAt < 0)) openAt = 0;
