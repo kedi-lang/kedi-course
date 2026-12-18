@@ -125,6 +125,8 @@ program. Edits whose `find` crosses a blank line include it (`"...\n\n>> ..."`).
 ### Prediction kinds
 - **choice**: 2 to 4 choices, each with a `when` predicate. Exactly one must be true of the base
   run, or the build fails.
+  The page draws choices in a random order for each reader, so no choice may refer to another by
+  its place ("the first one", "the above"), and the order you write them in gives nothing away.
 - **number**: `of:` an expression giving a whole number, e.g. `requests` or `len(system(0))`.
 - **order**: `of:` an expression giving a list, e.g. `system(0)`; optional `labels:` maps
   items to the words shown. The reader puts the items in order.

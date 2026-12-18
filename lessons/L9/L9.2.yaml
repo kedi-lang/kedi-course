@@ -53,22 +53,14 @@ variants:
     explain: |
       The loop fails on its first pass, at line 11: `FieldNotStreamed`, `Report.score has not
       finished streaming yet`. The first snapshot holds only `title`. A snapshot gives a field's
-      value only once the field has finished, never a value the model is still writing.
+      value only once the field has finished, never a value the model is still writing. Ask
+      `snap.is_ready("score")`, or look in `ready_fields()`, before you read a field: here it is
+      `False`, `False`, then `True`.
     assert:
       - "requests == 1"
       - "error_type == 'FieldNotStreamed'"
       - "error_line == 11"
       - "error == 'Report.score has not finished streaming yet'"
-  - id: is-ready
-    label: "Record `snap.is_ready(\"score\")` instead"
-    edits:
-      - find: "snap.ready_fields()"
-        replace: "snap.is_ready(\"score\")"
-    explain: |
-      `[False, False, True]`: `score` is ready only in the last snapshot. Ask `is_ready`, or
-      look in `ready_fields()`, before you read a field from a snapshot.
-    assert:
-      - "value == '[False, False, True]'"
   - id: capped
     label: "Allow only scores 1 to 5 with `Literal[1, 2, 3, 4, 5]`"
     edits:

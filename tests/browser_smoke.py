@@ -120,20 +120,31 @@ def answering(browser) -> list[str]:
     page.locator(".btn.go").click()
     expect("line, picked in the program", verdict(), "Right.")
 
-    # a choice, wrong: the reason it is wrong shows under it
+    # a choice, wrong: the reason it is wrong shows under it. Options are drawn in a random order
+    # for each reader, so the test picks one by its authored number; the keyboard's 1 picks the
+    # option drawn first, whichever it is.
     page.goto((SITE / "L7/index.html").as_uri())
     page.locator(".btn.go").click()
-    page.keyboard.press("1")
-    page.keyboard.press("Enter")
+    reasoned = page.evaluate("KC.data.labs[0].prediction.choices.findIndex((c) => c.why)")
+    page.locator(f'.coach .opt[data-opt="{reasoned}"]').click()
+    page.locator(".btn.go").click()
     expect("choice, wrong", verdict(), "Not quite.")
     expect("why under the wrong choice", page.locator(".opt.is-wrong .why").count(), 1)
+    drawn = page.locator(".coach .opt").all_inner_texts()
+    page.reload()
+    expect("options in the same order after a reload", page.locator(".coach .opt").all_inner_texts(), drawn)
+    expect("your pick on the same option after a reload", page.locator(".coach .opt.is-wrong").get_attribute("data-opt"), str(reasoned))
+    page.locator(".btn.back").click()
+    page.locator(".btn.go").click()
+    expect("options in the same order after going back", page.locator(".coach .opt").all_inner_texts(), drawn)
 
     # the home page goes on where the reader was, and its own lab draws what a lesson draws
     page.locator('[data-key="lab:L7.2"]').click()
     page.goto((SITE / "index.html").as_uri())
     expect("start button", page.locator("#start").inner_text(), "Continue lesson 7")
     expect("start button's link", page.locator("#start").get_attribute("href"), "L7/index.html#L7.2")
-    page.locator(".try .opt").last.click()   # the choice that carries a reason
+    reasoned = page.evaluate("KC.data.sample.prediction.choices.findIndex((c) => c.why)")
+    page.locator(f'.try .opt[data-opt="{reasoned}"]').click()   # the choice that carries a reason
     page.locator('.try [data-key="go"]').click()
     expect("home lab, wrong", page.locator(".try .fb .lead").inner_text(), "Not quite.")
     expect("home lab, why under the wrong choice", page.locator(".try .opt.is-wrong .why").count(), 1)
@@ -155,7 +166,7 @@ def answering(browser) -> list[str]:
     # a closing lab: which change it was, then the part of its request that shows it, clicked
     page.goto((SITE / "L6/index.html").as_uri() + "#L6.R")
     page.locator(".btn.go").click()
-    page.locator(".coach .opt").nth(page.evaluate("KC.data.reverse.answer")).click()
+    page.locator(f'.coach .opt[data-opt="{page.evaluate("KC.data.reverse.answer")}"]').click()
     page.locator(".btn.go").click()
     expect("closing lab, the change", verdict(), "Right.")
     page.locator(".btn.go").click()
@@ -180,7 +191,7 @@ def answering(browser) -> list[str]:
     page.reload()
     expect("several questions, a reload goes on at the third", "question 3 of 3" in page.locator(".coach .kicker").first.inner_text(), True)
     expect("several questions, show me on each", page.locator(".btn.alt").inner_text(), "Show me")
-    page.locator(".coach .opt").nth((keys[2] + 1) % 3).click()
+    page.locator(f'.coach .opt[data-opt="{(keys[2] + 1) % 3}"]').click()
     page.locator(".btn.go").click()
     expect("several questions, the last verdict", verdict(), "Not quite.")
     expect("several questions, the change's run after the last", page.locator(".coach .swap").count(), 1)
@@ -197,7 +208,7 @@ def answering(browser) -> list[str]:
         expect("on your own, a verdict at once", verdict(), "Right.")
         expect("on your own, the run waits for the last question", page.locator(".rq").count(), 0)
         page.locator(".btn.go").click()
-    page.locator(".coach .opt").nth(keys[2]).click()
+    page.locator(f'.coach .opt[data-opt="{keys[2]}"]').click()
     page.locator(".btn.go").click()
     expect("on your own, the run after the last question", page.locator(".rq").count() > 0, True)
     expect("on your own, the bar counts as in any lesson", page.locator(".bar-end .score").inner_text(), "3 of 3 right")

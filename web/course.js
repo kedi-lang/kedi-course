@@ -15,6 +15,29 @@
     try { localStorage.setItem("kedi-course:" + key, JSON.stringify(value)); } catch (error) { /* private mode: nothing is kept */ }
   };
 
+  // ---- the order a choice's options are drawn in: random for each reader, and the same for
+  // that reader every time the question is drawn (asking, after the verdict, after a reload).
+  // Only the drawing moves: a question's answer and a reader's pick keep the authored index.
+  // Options that mirror the request panel (the parts) and the effect scale keep their order.
+  let seed = KC.load("seed");
+  if (typeof seed !== "number") { seed = Math.floor(Math.random() * 4294967296); KC.save("seed", seed); }
+  const hash = function (text) {
+    let n = seed >>> 0;
+    for (let i = 0; i < text.length; i++) n = Math.imul(n ^ text.charCodeAt(i), 2654435761) >>> 0;
+    return n;
+  };
+  KC.order = function (q) {
+    const order = q.options.map((_, i) => i);
+    if (q.parts || q.kind === "effect") return order;
+    let n = hash(q.prompt + "\u0000" + q.options.join("\u0000"));
+    for (let i = order.length - 1; i > 0; i--) {
+      n = Math.imul(n ^ (n >>> 15), 2246822519) >>> 0;   // the next number of a small mixing sequence
+      const j = n % (i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    return order;
+  };
+
   // ---- theme: ?theme=dark|light wins, then the reader's last choice, then the system setting
   const root = document.documentElement;
   const asked = new URLSearchParams(location.search).get("theme");
@@ -497,10 +520,10 @@
         h("button", { type: "button", "data-key": "plus", "aria-label": "One more", disabled: n >= q.max, onclick: () => setPick(n === null ? 1 : n + 1) }, "+"));
     }
     if (q.type === "choice") {
-      return h("div", { class: "opts", role: "radiogroup", "aria-label": KC.plain(q.prompt) }, q.options.map((html, i) =>
-        h("label", { class: "opt" + (s.pick === i ? " is-picked" : "") },
+      return h("div", { class: "opts", role: "radiogroup", "aria-label": KC.plain(q.prompt) }, KC.order(q).map((i) =>
+        h("label", { class: "opt" + (s.pick === i ? " is-picked" : ""), "data-opt": i },
           h("input", { type: "radio", name: "pick", "data-key": "opt:" + i, checked: s.pick === i, onchange: () => setPick(i) }),
-          h("span", { html }))));
+          h("span", { html: q.options[i] }))));
     }
     if (q.type === "order") {
       const order = s.pick || q.items.map((item) => item.id);
@@ -522,9 +545,9 @@
       return h("ol", { class: "order done" }, q.answer.map((id) => h("li", {}, h("span", { html: q.items.find((item) => item.id === id).label }))));
     }
     if (q.type !== "choice") return null;
-    return h("div", { class: "opts done" }, q.options.map((html, i) =>
-      h("div", { class: "opt" + (i === q.answer ? " is-right" : record.pick === i ? " is-wrong" : "") },
-        h("span", {}, h("span", { html }), q.whys && q.whys[i] ? h("span", { class: "why", html: q.whys[i] }) : null),
+    return h("div", { class: "opts done" }, KC.order(q).map((i) =>
+      h("div", { class: "opt" + (i === q.answer ? " is-right" : record.pick === i ? " is-wrong" : ""), "data-opt": i },
+        h("span", {}, h("span", { html: q.options[i] }), q.whys && q.whys[i] ? h("span", { class: "why", html: q.whys[i] }) : null),
         i === q.answer ? h("span", { class: "mark" }, "the answer") : record.pick === i ? h("span", { class: "mark" }, "your pick") : null)));
   }
   function feedback(q, record) {
@@ -1279,7 +1302,7 @@
     if (asking && /^[0-9]$/.test(event.key) && !(el instanceof HTMLElement && el.matches(".code"))) {
       const n = Number(event.key);
       if (q.type === "number" && n <= q.max) setPick(n);
-      else if (q.type === "choice" && n >= 1 && n <= q.options.length) setPick(n - 1);
+      else if (q.type === "choice" && n >= 1 && n <= q.options.length) setPick(KC.order(q)[n - 1]);
     } else if (event.key === "Enter" && !inControl) {
       if (asking) answer(entry); else go(entry, s.step + 1);
     }
