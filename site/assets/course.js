@@ -1164,6 +1164,9 @@
     // Open the first request a change touched; the reader may open another, or close them all.
     let openAt = s.tab === null ? (cmp ? Math.max(0, cmp.requests.findIndex((c) => c.status !== "same")) : 0) : s.tab;
     if (openAt >= n || (partPick && openAt < 0)) openAt = 0;
+    // A run that reaches more than one model names the model on every request, closed ones too:
+    // which model got a request is then part of what the run shows.
+    const models = new Set(facts.requests.map((req) => req.model)).size > 1;
     const items = facts.requests.map(function (req, i) {
       const c = cmp ? cmp.requests[i] : null;
       const old = variant && c.status !== "new" ? lab.facts.requests[c.from] : null;
@@ -1178,7 +1181,8 @@
             c && c.from !== null && c.from !== i && !KC.concurrent(lab.facts, facts) ? h("span", { class: "tag plain" }, "was request " + (c.from + 1)) : null,
             together ? h("span", { class: "tag plain" }, "sent together") : null),
           isOpen ? h("span", { class: "rq-brief mono" }, "to " + req.model)
-                 : h("span", { class: "rq-brief" }, h("b", {}, (last.role === "tool" ? "tool result" : last.role) + ": "), clip(last.text, 90)),
+                 : h("span", { class: "rq-brief" }, models ? h("span", { class: "mono" }, "to " + req.model + " ") : null,
+                     h("b", {}, (last.role === "tool" ? "tool result" : last.role) + ": "), clip(last.text, models ? 50 : 90)),
           h("span", { class: "rq-chev", "aria-hidden": "true" })),
         isOpen ? meter(req, old, n === 1) : null,
         isOpen ? seen(lab, runId, i, req, old, s, partPick) : null,

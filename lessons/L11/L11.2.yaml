@@ -23,7 +23,7 @@ predict:
     of: requests
     explain: One. The loop reads the stream of the one request; reading a stream asks the model nothing more.
   - kind: number
-    question: How many lines does the program print?
+    question: How many lines does the program print, empty lines included?
     of: "stdout.count('\\n')"
     explain: |
       Eight. `> show:` ends every piece with a line break, and two pieces, `falls` and `grow`,
