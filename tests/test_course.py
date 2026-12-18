@@ -95,3 +95,30 @@ def test_a_lab_derives_its_answers_from_the_run(tmp_path) -> None:
 def test_a_lab_that_cannot_be_true_does_not_build(tmp_path, change, message) -> None:
     with pytest.raises(LabError, match=message):
         build_lab(_lab(tmp_path, LAB.replace(*change)))
+
+
+TWO_QUESTIONS = """    ask:
+      - {kind: number, question: "How many requests now?", of: requests, explain: "Two, one of them the retry."}
+      - {kind: number, question: "How many of them does the answer fit?", of: "1"}
+"""
+
+
+def _with_two_questions(asks: str) -> str:
+    good = LAB.replace('edits: [{find: "How many sides", replace: "How many sides"}]',
+                       'edits: [{find: "[count: int]", replace: "[count: int | str]"}]')
+    return good.replace("    answers: [three, 3]\n", "    answers: [three, 3]\n" + asks)
+
+
+def test_a_change_can_ask_several_questions_each_with_its_note(tmp_path) -> None:
+    lab = build_lab(_lab(tmp_path, _with_two_questions(TWO_QUESTIONS)))
+    retry = lab["variants"][0]
+    assert [ask["answer"] for ask in retry["ask"]] == [2, 1]
+    assert retry["ask"][0]["explain"] == "Two, one of them the retry."
+    assert lab["questions"] == 4  # the prediction, the list's two, and the other change's one
+    assert retry["facts"]["pairs"] == [0, None]  # the page reads each request against this base request
+
+
+def test_a_question_of_a_list_needs_its_own_note(tmp_path) -> None:
+    unexplained = TWO_QUESTIONS.replace(', explain: "Two, one of them the retry."', "")
+    with pytest.raises(LabError, match="needs its own explain"):
+        build_lab(_lab(tmp_path, _with_two_questions(unexplained)))

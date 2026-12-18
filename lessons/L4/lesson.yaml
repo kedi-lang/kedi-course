@@ -17,15 +17,10 @@ intro: |
   breaking it.
 labs: [L4.1, L4.2, L4.3, L4.4, L4.5, L4.6, L4.7]
 reverse:
-  lab: L4.6
-  target: repeat
+  lab: L4.2
+  target: instructions
   question: This program sent the requests shown here. Which one change to the base program did that?
-  explain: |
-    The second request is friendly again and says nothing about five words: an
-    `> instructions:` written after `> use: terse` replaces the profile's, as the profile
-    replaced yours. A capability would have added a part of its own instead, and direct mode
-    would have kept `Answer in five words.`
-  evidence_explain: "The instructions of the second request: `profile.instructions` is `Be friendly.`, with no `capability:` part beside it. In direct mode it would read `Answer in five words.` and carry no artifact part."
+  explain: The second request gained a `profile.instructions` part and still replays the first prompt and answer. New instructions keep the lane; a new model would have started a fresh one.
 outro: |
   Kedi builds the system text from parts in a fixed order: its rules for filling a template
   (a fixed text, the same for every template), your instructions, then the instructions

@@ -112,13 +112,24 @@
   };
   // The whole course: one line for all of it, then each lesson. `open` is the lesson on screen,
   // whose answers are newer than the kept ones; `root` reaches the site's top from this page.
+  // Two scores: the guided lessons, which teach one rule at a time, and the lesson of new
+  // programs read on the reader's own.
   KC.progressView = function (course, version, open, root) {
     const h = KC.h;
     const rows = course.map((lesson) => ({ lesson, t: KC.lessonTally(lesson, version, open && open.id === lesson.id ? open.labs : null) }));
-    const all = KC.sum(rows.map((row) => row.t));
+    const span = (list) => (list.length === 1 ? "Lesson " + list[0].lesson.number : "Lessons " + list[0].lesson.number + " to " + list[list.length - 1].lesson.number);
+    const card = function (kind, title, sub, list, where) {
+      if (!list.length) return null;
+      const t = KC.sum(list.map((row) => row.t));
+      return h("section", { class: "score-card " + kind },
+        h("h3", {}, title), h("p", { class: "sub" }, span(list) + ": " + sub),
+        h("p", { class: "tally" }, KC.tallyText(t, where)),
+        KC.doneMeter(t, title));
+    };
     return h("div", { class: "progress-view" },
-      h("p", { class: "tally" }, KC.tallyText(all, "in the course")),
-      KC.doneMeter(all, "The course"),
+      h("div", { class: "scores" },
+        card("guided", "Guided practice", "one rule at a time, each change beside its base program.", rows.filter((row) => !row.lesson.assessment), "in guided practice"),
+        card("own", "On your own", "new programs that mix the rules.", rows.filter((row) => row.lesson.assessment), "on your own")),
       h("ol", { class: "progress-list" }, rows.map(({ lesson, t }) =>
         h("li", {},
           h("span", { class: "num" }, lesson.number),
@@ -182,26 +193,9 @@
     };
   };
   const KEYS = ["system", "messages", "schema", "tools", "answer"];
-  // Which base request each request of a run is read against (an index, or null for a new one).
-  // A request to the same model with the same contents (KEYS) pairs with that base request, at
-  // its own position if it can, so the same requests in another order read as the same; the
-  // rest pair in order with the base requests left.
-  KC.pairs = function (base, run) {
-    const sig = (req) => JSON.stringify([req.model].concat(KEYS.map((key) => (req[key] === undefined ? null : req[key]))));
-    const theirs = base.requests.map(sig);
-    const pair = run.requests.map(() => null);
-    const used = new Set();
-    const take = (i, j) => { pair[i] = j; used.add(j); };
-    run.requests.forEach((req, i) => { if (i < theirs.length && theirs[i] === sig(req)) take(i, i); });
-    run.requests.forEach((req, i) => {
-      if (pair[i] !== null) return;
-      const j = theirs.findIndex((other, k) => !used.has(k) && other === sig(req));
-      if (j >= 0) take(i, j);
-    });
-    const left = theirs.map((_, j) => j).filter((j) => !used.has(j));
-    run.requests.forEach((req, i) => { if (pair[i] === null && left.length) take(i, left.shift()); });
-    return pair;
-  };
+  // Which base request each request of a run is read against (an index, or null for a new one):
+  // the build pairs them (`_pairs` in build.py) and ships the result with the run.
+  KC.pairs = (base, run) => run.pairs;
   KC.compare = function (base, run) {
     const pair = KC.pairs(base, run);
     const requests = run.requests.map(function (req, i) {
@@ -440,7 +434,8 @@
     return order;
   }
   // A question the lab's author wrote for a change (`ask:` in the lab's YAML); the build computed its answer.
-  function fromAsk(ask) {
+  const fromAsk = (ask) => Object.assign(asked(ask), { explain: ask.explain });
+  function asked(ask) {
     if (ask.kind === "number") return { kind: "ask", type: "number", max: Math.max(9, ask.answer + 3), answer: ask.answer, prompt: ask.question, said: (v) => "The answer is " + v + "." };
     if (ask.kind === "choice") return { kind: "ask", type: "choice", options: ask.choices.map((c) => c.text), whys: ask.choices.map((c) => c.why), answer: ask.answer, prompt: ask.question };
     return { kind: "ask", type: "line", answer: ask.answer, prompt: ask.question, mustStop: true };
@@ -464,8 +459,9 @@
     return (cache[lab.id] = list);
   };
   // The lab's own prediction, in the same shape.
-  KC.baseQuestion = function (lab) {
-    const p = lab.prediction;
+  KC.baseQuestion = (lab) => KC.predictionQuestion(lab.prediction);
+  KC.predictionQuestion = (p) => Object.assign(question(p), { explain: p.explain });
+  const question = function (p) {
     if (p.kind === "number") return { kind: "predict", type: "number", max: 9, answer: p.answer, prompt: p.question, said: (v) => "The answer is " + v + "." };
     if (p.kind === "choice") return { kind: "predict", type: "choice", options: p.choices.map((c) => c.text), whys: p.choices.map((c) => c.why), answer: p.answer, prompt: p.question };
     if (p.kind === "order") return { kind: "predict", type: "order", items: p.items, answer: p.answer, prompt: p.question };
@@ -734,7 +730,7 @@
       start.href = last.lesson + "/index.html#" + last.lab;
     }
     for (const item of document.querySelectorAll("[data-lesson]")) {
-      const labs = Object.entries((savedFor(item.dataset.lesson) || { labs: {} }).labs).filter(([id]) => !id.endsWith(".R")).map(([, lab]) => lab);
+      const labs = Object.entries((savedFor(item.dataset.lesson) || { labs: {} }).labs).filter(([id]) => !id.endsWith(".R") && !id.endsWith(".results")).map(([, lab]) => lab);
       const done = labs.filter((lab) => lab.done).length;
       if (labs.length) item.querySelector(".progress").textContent = done ? done + " of " + item.dataset.labs + " done" : "started";
     }
@@ -795,18 +791,23 @@
     const from = LESSON.labs.find((lab) => lab.id === LESSON.reverse.lab);
     const reverse = LESSON.reverse;
     LABS.push({ id: LESSON.id + ".R", lesson: LESSON, reverse: true, lab: Object.assign({}, from, {
-      id: LESSON.id + ".R", title: "Work backwards", hash: from.hash + ":r", variants: [], shown: from.variants[reverse.answer],
+      id: LESSON.id + ".R", title: "Work backwards", hash: reverse.hash, variants: [], shown: from.variants[reverse.answer],
       questions: reverse.questions,
-      // Where the requests tell that change from the ones that send as many and end the same way.
+      // Where the requests tell that change from the ones the question names, which send as many
+      // requests and end the same way.
       evidence: reverse.evidence ? { kind: "evidence", type: "choice", parts: ["system", "messages", "schema", "tools"],
         options: ["The instructions", "The messages", "The answer schema", "The tools offered", "The model's answer"],
         answer: ["system", "messages", "schema", "tools", "answer"].indexOf(reverse.evidence),
-        whys: reverse.evidence_whys,
-        prompt: "Which part of the requests tells you it was that change, and not another?" } : null,
+        prompt: "Which part of the requests decides it?", detail: reverse.evidence_question } : null,
       evidenceExplain: reverse.evidence_explain,
       intro: "<p>The requests on the right came from lab " + from.id.slice(1) + "'s program after one of its changes. The program shown is the base one. Read the requests, then say which change it was.</p>",
       prediction: { kind: "choice", question: reverse.question, choices: reverse.choices.map((text) => ({ text })), answer: reverse.answer, explain: reverse.explain },
+      predictions: null,
     }) });
+  }
+  // The course's last lesson ends with a tab of its own: how the whole course went.
+  if (!LESSON.next) {
+    LABS.push({ id: LESSON.id + ".results", lesson: LESSON, results: true, lab: { id: LESSON.id + ".results", title: "Results", hash: "results", results: true } });
   }
   const no = (id) => id.slice(1);
   const put = (parent, ...kids) => parent.append(...kids.filter((kid) => kid !== null && kid !== undefined));
@@ -822,14 +823,14 @@
   const store = {};
   for (const e of LABS) {
     const before = kept.labs[e.id];
-    if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, hold: before.hold || {}, browse: undefined, tab: null, tool: null };
+    if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, browse: undefined, tab: null, tool: null };
   }
-  const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, hold: {}, browse: undefined, tab: null, tool: null });
+  const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, browse: undefined, tab: null, tool: null });
   function keptLabs() {
     const labs = {};
     for (const e of LABS) {
       const s = store[e.id];
-      if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, hold: s.hold, done: s.step === stepsOf(e.lab).length - 1 };
+      if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, done: s.step === stepsOf(e.lab).length - 1 };
     }
     return labs;
   }
@@ -840,34 +841,25 @@
   const INDEX = LESSON.course.find((lesson) => lesson.id === LESSON.id);
   const lessonTally = () => KC.lessonTally(INDEX, LESSON.version, keptLabs());
 
-  // Each step with questions carries them. A change asks one, or each of a list its lab wrote:
-  // all before its run is on show, then their verdicts together.
+  // One step per question. A change, or a lab's base program, may ask several: each shows its
+  // verdict and its own note at once, and the run comes on show after the last of them, because
+  // the run answers them all.
   function stepsOf(lab) {
-    return [{ t: "read" }, { t: "predict", qs: [KC.baseQuestion(lab)] }].concat(
-      lab.evidence ? [{ t: "evidence", qs: [lab.evidence] }] : [],
-      lab.variants.map((v, k) => ({ t: "change", k, v, qs: KC.questions(lab)[k] })),
+    if (lab.results) return [{ t: "results" }];
+    const each = (t, qs, more) => qs.map((q, i) => Object.assign({ t, q, i, of: qs.length }, more));
+    return [{ t: "read" }].concat(
+      each("predict", (lab.predictions || [lab.prediction]).map(KC.predictionQuestion)),
+      lab.evidence ? each("evidence", [lab.evidence]) : [],
+      ...lab.variants.map((v, k) => each("change", KC.questions(lab)[k], { k, v })),
       [{ t: "keep" }]);
   }
-  // Where a question's record is kept: the prediction in `base`, the rest in `seen`, a change's
-  // under its id and then id:1, id:2 for the questions after the first. Answers to a change
-  // whose run is not on show yet wait in `hold`, where no count reads them, so no verdict shows
-  // before its run does.
-  const keyOf = (step, i) => (step.t === "evidence" ? "evidence" : i ? step.v.id + ":" + i : step.v.id);
-  const recordsOf = (s, step) => (step.qs || []).map((q, i) => (step.t === "predict" ? s.base : s.seen[keyOf(step, i)] || s.hold[keyOf(step, i)]) || null);
-  // A step's record: its one answer, or all of a change's together; null until every one is in.
-  const recordOf = function (s, step) {
-    const all = recordsOf(s, step);
-    if (!all.length || all.some((r) => !r)) return null;
-    if (all.length === 1) return all[0];
-    return { pick: null, right: all.some((r) => r.right === false) ? false : all.every((r) => r.right === null) ? null : true };
-  };
-  // The question on screen: the first not answered yet, else the first.
-  const questionOf = function (s, step) {
-    if (!step.qs) return null;
-    const i = recordsOf(s, step).findIndex((r) => !r);
-    return step.qs[i < 0 ? 0 : i];
-  };
-  const answered = (s, lab, v) => !!recordOf(s, stepsOf(lab).find((step) => step.v === v));
+  // Where a question's record is kept: a lab's first prediction in `base`, every other one in
+  // `seen`: later predictions under base:1, base:2, a change's questions under its id, then
+  // id:1, id:2.
+  const keyOf = (step) => (step.t === "evidence" ? "evidence" : (step.t === "predict" ? "base" : step.v.id) + (step.i ? ":" + step.i : ""));
+  const recordOf = (s, step) => (!step.q ? null : step.t === "predict" && !step.i ? s.base : s.seen[keyOf(step)]) || null;
+  // A run is on show once every question about it has an answer.
+  const answered = (s, lab, v) => stepsOf(lab).filter((step) => step.t === (v ? "change" : "predict") && step.v === v).every((step) => recordOf(s, step));
   const isOpen = (s, step) => step.t === "read" || step.t === "keep" || !!recordOf(s, step);
   // The panel is linear: no step past the first unanswered question.
   const reach = (lab, s) => { const list = stepsOf(lab); const i = list.findIndex((step) => !isOpen(s, step)); return i < 0 ? list.length - 1 : i; };
@@ -883,19 +875,14 @@
   function answer(entry, shown) {
     const s = stateOf(entry.id);
     const step = stepsOf(entry.lab)[s.step];
-    const all = recordsOf(s, step);
-    const i = all.findIndex((r) => !r);
-    if (i < 0) return;
-    const q = step.qs[i];
+    const q = step.q;
+    if (!q || recordOf(s, step)) return;
     if (q.type === "order" && s.pick === null) s.pick = q.items.map((item) => item.id);
     if (!shown && s.pick === null) return;
-    const put = (k, record) => { if (step.t === "predict") s.base = record; else s.hold[keyOf(step, k)] = record; };
-    put(i, { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) });
-    if (recordOf(s, step) && step.t !== "predict") {
-      all.forEach((_, k) => { s.seen[keyOf(step, k)] = s.hold[keyOf(step, k)]; delete s.hold[keyOf(step, k)]; });
-    }
+    const record = { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) };
+    if (step.t === "predict" && !step.i) s.base = record; else s.seen[keyOf(step)] = record;
     s.pick = null; s.tab = null; s.tool = null; s.browse = undefined;
-    if (recordOf(s, step)) pane = "model";   // the last answer shows its own run
+    if (step.i === step.of - 1) pane = "model";   // the last answer about a run shows that run
     draw();
   }
 
@@ -905,18 +892,20 @@
     if (lab.shown) return { edit: null, run: lab.shown, open: true, banner: false, browsing: false };
     if (s.browse !== undefined) return { edit: byId(s.browse), run: byId(s.browse), open: true, banner: false, browsing: true };
     if (step.t === "change") {
-      const done = !!recordOf(s, step);
+      const done = answered(s, lab, step.v);
       return { edit: step.v, run: done ? step.v : null, open: true, banner: !done, browsing: false };
     }
-    return { edit: null, run: null, open: !!s.base, banner: false, browsing: false };
+    return { edit: null, run: null, open: answered(s, lab), banner: false, browsing: false };
   }
 
   // ---- top bar
   function bar(entry, s, list) {
     const t = lessonTally();
-    const answered = t.right + t.wrong;
+    const tried = t.right + t.wrong;
     const step = list[s.step];
     const far = reach(entry.lab, s);
+    const nth = (st) => (st.of > 1 ? ", question " + (st.i + 1) : "");
+    const name = (st) => (st.t === "predict" ? "Prediction" + nth(st) : st.t === "evidence" ? "Evidence" : st.t === "change" ? "Change " + (st.k + 1) + nth(st) : st.t === "results" ? "Results" : "Takeaway");
     const seg = (label, record, target, here) => h("button", { class: "seg " + (record ? toneOf(record) : ""), type: "button", "aria-label": label, "aria-current": here ? "step" : null, disabled: target > far, onclick: () => go(entry, target) });
     return h("header", { class: "bar" },
       h("div", { class: "bar-row" },
@@ -924,26 +913,22 @@
         h("nav", { class: "labs", "aria-label": "Labs of lesson " + LESSON.number }, LABS.map((e) =>
           h("button", { class: "lab-pick" + (e.lab.optional ? " optional" : ""), type: "button", "data-key": "lab:" + e.id, "aria-current": e.id === current ? "true" : null,
             title: e.lab.title + (e.lab.optional ? " (optional)" : ""),
-            onclick: () => { current = e.id; go(e, stateOf(e.id).step); } }, h("b", {}, e.reverse ? "Backwards" : no(e.id)), e.reverse ? null : h("span", { html: e.lab.title })))),
+            onclick: () => { current = e.id; go(e, stateOf(e.id).step); } }, h("b", {}, e.results ? "Results" : e.reverse ? "Backwards" : no(e.id)), e.reverse || e.results ? null : h("span", { html: e.lab.title })))),
         h("div", { class: "bar-end" },
           h("p", { class: "pct" }, h("b", {}, KC.percent(t) + "%"), h("span", { class: "word" }, " done")),
-          h("p", { class: "score", "aria-live": "polite" }, answered ? [h("b", {}, t.right + " of " + answered), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet")),
+          h("p", { class: "score", "aria-live": "polite" }, tried ? [h("b", {}, t.right + " of " + tried), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet")),
           h("button", { class: "theme", type: "button", "data-key": "theme", onclick: () => { KC.toggleTheme(); draw(); } }, document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"))),
       h("div", { class: "segs", role: "group", "aria-label": "Steps of " + (entry.reverse ? "the closing lab" : "lab " + no(entry.id)) },
-        list.map((st, at) => (st.t === "read" ? null : seg(
-          st.t === "predict" ? "Prediction" : st.t === "evidence" ? "Evidence" : st.t === "change" ? "Change " + (st.k + 1) : "Takeaway",
-          st.qs ? recordOf(s, st) : null, at, st === step || (st.t === "predict" && step.t === "read"))))));
+        list.map((st, at) => (st.t === "read" ? null : seg(name(st), recordOf(s, st), at, st === step || (at === 1 && step.t === "read"))))));
   }
 
   // ---- the coach
   function coach(entry, s, list) {
     const lab = entry.lab;
     const step = list[s.step];
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const record = recordOf(s, step);
     const asking = !!q && !record;
-    const several = step.qs && step.qs.length > 1 ? step.qs : null;
-    const nth = several ? recordsOf(s, step).findIndex((r) => !r) : -1;
     const at = LABS.indexOf(entry);
     const next = LABS[at + 1] || null;
     let body, primary, alt = null;
@@ -957,49 +942,52 @@
         : [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ", " + LESSON.title + (lab.optional ? ". Optional lab" : "")),
           h("h1", Object.assign({}, land, { html: lab.title })), h("div", { class: "prose", html: lab.intro })];
       primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Start");
+    } else if (step.t === "results") {
+      ({ body, primary } = results(land));
     } else if (step.t === "keep") {
       const labTally = KC.tally([s.base].concat(Object.values(s.seen)), lab.questions);
       body = entry.reverse
         ? [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ": what it showed"),
           h("h1", land, LESSON.title), h("div", { class: "prose", html: LESSON.outro }),
-          h("p", { class: "tally" }, KC.tallyText(lessonTally(), "in this lesson")),
-          // The last lesson's close is the end of the course: how all of it went.
-          LESSON.next ? null : [h("h2", { class: "display course-end" }, "The whole course"),
-            KC.progressView(LESSON.course, LESSON.version, { id: LESSON.id, labs: keptLabs() }, "../")]]
+          h("p", { class: "tally" }, KC.tallyText(lessonTally(), "in this lesson"))]
         : [h("p", { class: "kicker keep-on-peek" }, "Lab " + no(lab.id) + ": keep this"),
           h("h1", Object.assign({}, land, { html: lab.takeaway.replace(/^<p>|<\/p>\s*$/g, ""), style: "font-size:22px;line-height:1.25" })),
           h("p", { class: "tally" }, KC.tallyText(labTally, "in this lab")),
           h("p", { class: "prose" }, "The workspace stays open: use the tabs above the program to look at any run again.")];
       primary = next
-        ? h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => { current = next.id; go(next, stateOf(next.id).step); } }, next.reverse ? "Work backwards" : "Lab " + no(next.id))
+        ? h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => { current = next.id; go(next, stateOf(next.id).step); } }, next.reverse ? "Work backwards" : next.results ? "Results" : "Lab " + no(next.id))
         : LESSON.next
           ? h("a", { class: "btn go", "data-key": "go", href: "../" + LESSON.next.id + "/index.html" }, "Lesson " + (LESSON.number + 1))
           : h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons");
     } else {
       const isChange = step.t === "change";
+      const last = step.i === step.of - 1;
+      const under = isChange ? q.prompt : q.detail || null;   // a change's headline is its label
       const head = [h("p", { class: "kicker keep-on-peek" }, (isChange ? "Change " + (step.k + 1) + " of " + lab.variants.length : step.t === "evidence" ? "What shows it?" : entry.reverse ? "Which change was it?" : "Predict")
-          + (several && asking ? ", question " + (nth + 1) + " of " + several.length : "")),
-        isChange ? h("h1", Object.assign({}, land, { html: step.v.label })) : h("h1", Object.assign({}, land, { html: q.prompt }))];
+          + (step.of > 1 ? ", question " + (step.i + 1) + " of " + step.of : "")),
+        h("h1", Object.assign({}, land, { html: isChange ? step.v.label : q.prompt }))];
       if (asking) {
         body = head.concat([
-          isChange ? h("p", { class: "ask", html: q.prompt }) : null,
+          under ? h("p", { class: "ask", html: under }) : null,
           h("form", { id: "ask", onsubmit: (event) => { event.preventDefault(); answer(entry); } }, control(lab, q, s, step.v || null)),
           q.type === "line" ? h("p", { class: "hint" }, "You can also click the line in the program.") : null,
           q.parts ? h("p", { class: "hint" }, lab.shown ? "You can also click the part in a request on the right." : "You can also click the part in the base program's request.") : null,
-          h("p", { class: "hint keys" }, q.type === "line" || q.type === "order" ? null : [h("kbd", {}, "1"), "–", h("kbd", {}, "9"), " answer, "], h("kbd", {}, "Enter"), " check")]);
-        // Before a list's last question nothing is on show yet: the button passes the question by.
-        alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, several && nth < several.length - 1 ? "Skip" : "Show me");
+          h("p", { class: "hint keys" }, q.type === "line" || q.type === "order" ? null : [h("kbd", {}, q.type === "number" ? "0" : "1"), "–", h("kbd", {}, "9"), " answer, "], h("kbd", {}, "Enter"), " check")]);
+        alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, "Show me");
         primary = h("button", { class: "btn go", type: "submit", form: "ask", "data-key": "go", disabled: s.pick === null && q.type !== "order" }, "Check");
       } else {
-        const sw = isChange ? KC.swap(lab, step.v) : null;
+        // The question's own note comes with its verdict. What a change did, and its explanation,
+        // wait for the last question about it, as its run does.
+        const note = step.t === "evidence" ? lab.evidenceExplain : q.explain;
+        const sw = isChange && last ? KC.swap(lab, step.v) : null;
         body = head.concat([
-          ...(several
-            ? several.map((one, k) => h("div", { class: "one" }, h("p", { class: "ask", html: one.prompt }), feedback(one, recordsOf(s, step)[k]), doneOptions(one, recordsOf(s, step)[k])))
-            : [isChange ? h("p", { class: "ask", html: q.prompt }) : null, feedback(q, record), doneOptions(q, record)]),
+          under ? h("p", { class: "ask", html: under }) : null,
+          feedback(q, record), doneOptions(q, record),
+          note ? h("div", { class: "prose", html: "<p>" + note + "</p>" }) : null,
           sw ? h("p", { class: "swap" }, sw.same
             ? [h("span", {}, h("b", {}, "Still: "), sw.now), h("span", {}, h("b", {}, "Changed: "), sw.changed.length ? sw.changed.join("; ") : "nothing in the requests")]
             : [h("span", {}, h("b", {}, "Before: "), sw.before), h("span", {}, h("b", {}, "Now: "), sw.now)]) : null,
-          h("div", { class: "prose", html: "<p>" + (isChange ? step.v.explain : step.t === "evidence" ? lab.evidenceExplain : lab.prediction.explain) + "</p>" })]);
+          isChange && last ? h("div", { class: "prose", html: "<p>" + step.v.explain + "</p>" }) : null]);
         primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Continue");
       }
     }
@@ -1018,11 +1006,11 @@
     const runId = variant ? variant.id : "base";
     const notes = lab.editor[runId];
     const rows = KC.rows(lab, variant);
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const record = recordOf(s, step);
     const here = !view.browsing && q && q.type === "line";         // this program is the one the line question is about
     const picking = here && !record;
-    const revealed = variant ? answered(s, lab, variant) : !!s.base;     // diagnostics wait for the run to be seen
+    const revealed = answered(s, lab, variant || undefined);     // diagnostics wait for the run to be seen
     const diags = revealed ? notes.diags : [];
     const diagsOn = (line) => diags.filter((d) => line >= d.l1 && line <= (d.c2 === 0 ? d.l2 - 1 : d.l2));
 
@@ -1119,7 +1107,7 @@
     put(paneEl,
       h("div", { class: "pane-head" }, h("h2", {}, "program.kedi"),
         h("div", { class: "runs", role: "group", "aria-label": "Runs you have seen" },
-          tab("base", "base", !!s.base || step.t !== "change"),
+          tab("base", "base", answered(s, lab) || step.t !== "change"),
           lab.variants.map((v, k) => tab(v.id, KC.letter(k), answered(s, lab, v) || (step.t === "change" && step.v === v))))),
       body,
       variant && variant.model_only ? h("p", { class: "pane-note" }, "The program is the same. Only the model's answers change.") : null,
@@ -1157,7 +1145,7 @@
   // ---- what the model sees: the run in order, one request open at a time
   function inspector(entry, s, step, view) {
     const lab = entry.lab;
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const asking = !!q && !recordOf(s, step);
     const head = h("div", { class: "pane-head" }, h("h2", {}, "What the model sees"));
     const paneEl = h("section", { class: "pane inspect", "data-off": String(pane !== "model"), "aria-label": "What the model sees" });
@@ -1176,6 +1164,9 @@
     // Open the first request a change touched; the reader may open another, or close them all.
     let openAt = s.tab === null ? (cmp ? Math.max(0, cmp.requests.findIndex((c) => c.status !== "same")) : 0) : s.tab;
     if (openAt >= n || (partPick && openAt < 0)) openAt = 0;
+    // A run that reaches more than one model names the model on every request, closed ones too:
+    // which model got a request is then part of what the run shows.
+    const models = new Set(facts.requests.map((req) => req.model)).size > 1;
     const items = facts.requests.map(function (req, i) {
       const c = cmp ? cmp.requests[i] : null;
       const old = variant && c.status !== "new" ? lab.facts.requests[c.from] : null;
@@ -1190,7 +1181,8 @@
             c && c.from !== null && c.from !== i && !KC.concurrent(lab.facts, facts) ? h("span", { class: "tag plain" }, "was request " + (c.from + 1)) : null,
             together ? h("span", { class: "tag plain" }, "sent together") : null),
           isOpen ? h("span", { class: "rq-brief mono" }, "to " + req.model)
-                 : h("span", { class: "rq-brief" }, h("b", {}, (last.role === "tool" ? "tool result" : last.role) + ": "), clip(last.text, 90)),
+                 : h("span", { class: "rq-brief" }, models ? h("span", { class: "mono" }, "to " + req.model + " ") : null,
+                     h("b", {}, (last.role === "tool" ? "tool result" : last.role) + ": "), clip(last.text, models ? 50 : 90)),
           h("span", { class: "rq-chev", "aria-hidden": "true" })),
         isOpen ? meter(req, old, n === 1) : null,
         isOpen ? seen(lab, runId, i, req, old, s, partPick) : null,
@@ -1219,6 +1211,21 @@
     return paneEl;
   }
 
+  // ---- the course's last tab: this lesson's close in the coach, the whole course beside it
+  function results(land) {
+    return {
+      body: [h("p", { class: "kicker keep-on-peek" }, "The end of the course"), h("h1", land, "Your results"),
+        h("p", { class: "tally" }, KC.tallyText(lessonTally(), "in this lesson")),
+        LESSON.reverse ? null : h("div", { class: "prose", html: LESSON.outro })],
+      primary: h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons"),
+    };
+  }
+  function resultsPane() {
+    return h("section", { class: "pane results-pane", "aria-label": "The whole course" },
+      h("div", { class: "pane-head" }, h("h2", {}, "The whole course")),
+      h("div", { class: "pane-body fade" }, KC.progressView(LESSON.course, LESSON.version, { id: LESSON.id, labs: keptLabs() }, "../")));
+  }
+
   // ---- draw
   const app = document.getElementById("app");
   const paint = KC.mount(app, function () {
@@ -1226,9 +1233,13 @@
     const s = stateOf(current);
     const list = stepsOf(entry.lab);
     const step = list[s.step];
+    const frag = document.createDocumentFragment();
+    if (entry.results) {
+      frag.append(bar(entry, s, list), h("div", { class: "body results-body" }, coach(entry, s, list), resultsPane()));
+      return frag;
+    }
     const view = showing(entry.lab, s, step);
     const wsTab = (id, label) => h("button", { class: "ws-tab", type: "button", "data-key": "ws:" + id, "aria-pressed": String(pane === id), onclick: () => { pane = id; draw(); } }, label);
-    const frag = document.createDocumentFragment();
     frag.append(bar(entry, s, list),
       h("div", { class: "body" },
         coach(entry, s, list),
@@ -1261,7 +1272,7 @@
     const entry = LABS.find((e) => e.id === current);
     const s = stateOf(current);
     const step = stepsOf(entry.lab)[s.step];
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const asking = !!q && !recordOf(s, step);
     const el = event.target;
     const inControl = el instanceof HTMLElement && el.matches("button, a, summary, input, .code");

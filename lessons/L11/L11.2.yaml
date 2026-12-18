@@ -1,0 +1,35 @@
+id: L11.2
+title: A haiku, piece by piece
+intro: |
+  The program streams a haiku and shows each piece on a line of its own, counting the passes.
+  The model's haiku has three short lines, and this provider sends it one word per piece.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+
+  [count: int] = `0`
+  [haiku: Stream[str]] << Write a haiku about rain.
+
+  > loop [piece]: `haiku`:
+      > show: <piece>
+      [count] := `count + 1`
+
+  = `count`
+answers:
+  - {text: "Rain falls\nPuddles grow\nCat stays"}
+predict:
+  - kind: number
+    question: How many requests does the program send?
+    of: requests
+    explain: One. The loop reads the stream of the one request; reading a stream asks the model nothing more.
+  - kind: number
+    question: How many lines does the program print, empty lines included?
+    of: "stdout.count('\\n')"
+    explain: |
+      Eight. `> show:` ends every piece with a line break, and two pieces, `falls` and `grow`,
+      already end with the haiku's own, so each prints an empty line after it.
+assert:
+  - "value == '6'"
+  - "requests == 1"
+  - "stdout.count('\\n') == 8"
+takeaway: Passes count pieces, and printed lines count line breaks; a piece can carry one of its own.

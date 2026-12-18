@@ -61,6 +61,7 @@ variants:
       - kind: number
         question: How many pieces does the loop collect now?
         of: "len(value.split(\"', '\"))"   # the pieces list's items, as the returned value shows them
+        explain: Six, as before, one per word. A line break is not a piece of its own.
       - kind: number
         question: "How many lines does `` > show: `story` `` print now?"
         of: "stdout.count('\\n')"
@@ -83,10 +84,10 @@ variants:
       choices:
         - text: The same six words as before.
           when: "value.startswith(\"(['The ', 'cat '\")"
-        - text: "One character per pass: `'T'`, `'h'`, `'e'`, and on."
-          when: "value.startswith(\"(['T', 'h', 'e'\")"
         - text: The whole story, in one piece.
           when: "value.startswith(\"(['The cat sat.\")"
+        - text: "One character per pass: `'T'`, `'h'`, `'e'`, and on."
+          when: "value.startswith(\"(['T', 'h', 'e'\")"
     explain: |
       The requests do not change: streaming changes how the answer comes back, not what Kedi
       sends. But `story` is now an ordinary `str`, ready only when the call has ended. `> show:`

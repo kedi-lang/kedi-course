@@ -1,0 +1,60 @@
+id: L11.4
+title: A procedure called twice
+intro: |
+  A procedure asks what a city is known for, with a described field, and the program calls it for
+  two cities. The instructions are set once, for the whole program.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > instructions: Answer briefly.
+
+  @known_for(city) -> str:
+    >> <city> is known for [what: Annotated[str, "One thing, in two words"]].
+    = <what>
+
+  [first] = <known_for(Paris)>
+  [second] = <known_for(Rome)>
+  = <first> and <second>
+answers:
+  - {what: its museums}
+  - {what: its ruins}
+predict:
+  - kind: number
+    question: How many requests does the program send?
+    of: requests
+    explain: Two. A procedure sends nothing until it is called, and each call runs its template again.
+  - kind: choice
+    question: "Where does `One thing, in two words` reach the model?"
+    choices:
+      - text: In the sentence, after the field's name.
+        when: "'two words' in user(0)"
+      - text: Nowhere. A description is a note for whoever reads the program.
+        when: "'two words' not in user(0) and 'description' not in schema(0)['properties']['what']"
+      - text: "In the answer's schema, as the description of `what`."
+        when: "'two words' not in user(0) and schema(0)['properties']['what'].get('description') == 'One thing, in two words'"
+    explain: In the schema. Types and descriptions shape the answer; the sentence only names the field.
+  - kind: choice
+    question: What does the second request's sentence say?
+    choices:
+      - text: "`Rome is known for [what].`"
+        when: "user(1).endswith('Rome is known for [what].')"
+      - text: "`<city> is known for [what].`, with the city sent beside it."
+        when: "'<city>' in user(1)"
+      - text: "`Rome is known for its ruins.`"
+        when: "'its ruins' in user(1)"
+    explain: "`Rome is known for [what].` Kedi writes the argument into the sentence before it sends it, and leaves the field's name for the model to fill."
+  - kind: choice
+    question: What does the second request hold of the first call?
+    choices:
+      - text: "The first prompt and its answer, replayed before the new prompt."
+        when: "len(messages(1)) == 3"
+      - text: Nothing. Its only message is its own prompt.
+        when: "len(messages(1)) == 1 and 'museums' not in user(1)"
+      - text: "Only the first answer, `its museums`."
+        when: "len(messages(1)) != 3 and any('museums' in m['text'] for m in messages(1))"
+    explain: "Nothing. Kedi replays earlier prompts only with `> history: enabled`; a procedure called twice is two requests that stand alone, each with the same instructions."
+assert:
+  - "requests == 2"
+  - "system(0) == system(1)"
+  - "value == \"'its museums and its ruins'\""
+takeaway: Each call of a procedure is a request of its own. The argument is written into its sentence, the description goes to the schema, and nothing of an earlier call comes along unless history is on.

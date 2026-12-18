@@ -1,0 +1,73 @@
+id: L11.1
+title: Two lookups, then a 503
+intro: |
+  An agent looks up two orders in one turn. Its model then answers HTTP 503. Retries are off, a
+  fallback model is named, and the run may send at most three requests. The tool's body prints a
+  line each time it runs.
+base: |
+  > agent: pydantic
+  > model: openai/gpt-6-luna
+  > fallback: anthropic/claude-sonnet-5-5
+  > settings:
+      request_retries: 0
+  > budget:
+      request_limit: 3
+
+  @lookup(order: str) -> str:
+    > tool:
+      risk: read_only
+      description: Look up an order.
+    `print("lookup ran")`
+    = order <order> shipped
+
+  > use: lookup
+  [status] << Check orders A1 and B2 and report both.
+  = <status>
+answers:
+  - {calls: [{tool: lookup, args: {order: A1}}, {tool: lookup, args: {order: B2}}]}
+  - {fail: 503}
+  - {text: Both shipped.}
+predict:
+  - kind: number
+    question: How many model requests are sent?
+    of: requests
+    explain: Three. Luna asks for both lookups, then fails once with no retry, and sonnet answers.
+  - kind: number
+    question: How many times does the body of `lookup` run?
+    of: "stdout.count('lookup ran')"
+    explain: Twice, once per order. A change of model does not run a finished tool again.
+  - kind: choice
+    question: What does sonnet's request hold after the question?
+    choices:
+      - text: Nothing more; a new model starts the turn over.
+        when: "len(messages(requests - 1)) == 1"
+      - text: The calls, but not the results; sonnet runs the lookups again.
+        when: "stdout.count('lookup ran') == 4"
+      - text: Both calls and both results.
+        when: "[m['role'] for m in messages(requests - 1)] == ['user', 'tool call', 'tool call', 'tool', 'tool']"
+    explain: Both calls and both results. The fallback reads the conversation where luna left it.
+assert:
+  - "requests == 3"
+  - "models == ['openai/gpt-6-luna', 'openai/gpt-6-luna', 'anthropic/claude-sonnet-5-5']"
+variants:
+  - id: limit-2
+    label: "Lower the budget to `request_limit: 2`"
+    edits:
+      - find: "request_limit: 3"
+        replace: "request_limit: 2"
+    ask:
+      kind: choice
+      question: Where does the run stop now?
+      choices:
+        - text: Before the third request, the one that would go to sonnet.
+          when: "requests == 2 and error_type == 'RunBudgetExceeded'"
+        - text: Before the second request, so the 503 never happens.
+          when: "requests == 1"
+        - text: It does not stop; a failed request does not count.
+          when: "ok"
+    explain: |
+      Before the third request. The failed one counts: luna's two requests use up the budget,
+      so the fallback's request is never sent and the run fails with `RunBudgetExceeded`.
+    assert:
+      - "requests == 2"
+takeaway: A fallback picks up a loop where it broke, and every request it takes, failed ones included, counts against the budget.

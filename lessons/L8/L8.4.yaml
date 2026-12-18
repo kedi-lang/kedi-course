@@ -31,10 +31,10 @@ predict:
   choices:
     - text: At the beginning. It gets the question, and calls `lookup` itself.
       when: "stdout.count('lookup ran') == 2"
-    - text: "Where luna stopped. It gets the question, luna's call and the result, and answers."
-      when: "stdout.count('lookup ran') == 1 and ok and models[-1].startswith('anthropic/') and len(messages(requests - 1)) == 3"
     - text: Nowhere. A failure in the middle of a loop ends the run.
       when: "not ok"
+    - text: "Where luna stopped. It gets the question, luna's call and the result, and answers."
+      when: "stdout.count('lookup ran') == 1 and ok and models[-1].startswith('anthropic/') and len(messages(requests - 1)) == 3"
   explain: |
     Where luna stopped. The second turn fails three times on luna (one try and two repeats),
     then goes to sonnet with the same conversation: the question, the call luna asked for, and
@@ -49,35 +49,6 @@ assert:
   - "[m['role'] for m in messages(4)] == ['user', 'tool call', 'tool']"
   - "continues(1) == 0 and continues(2) == 0 and stops(4) is None"
 variants:
-  - id: follow-up
-    label: "Ask a follow-up after it, `[more] << What else is Paris known for?`"
-    edits:
-      - find: "[answer] << What is Paris known for?\n"
-        replace: "[answer] << What is Paris known for?\n[more] << What else is Paris known for?\n"
-    answers:
-      - {tool: lookup, args: {city: Paris}}
-      - {fail: 503}
-      - {fail: 503}
-      - {fail: 503}
-      - {text: Its museums.}
-      - {text: Its food.}
-    ask:
-      - kind: number
-        question: How many requests does the program send now?
-        of: requests
-      - kind: choice
-        question: Which model gets the follow-up's request?
-        choices:
-          - text: Luna, the primary model.
-            when: "models[5] == 'openai/gpt-6-luna'"
-          - text: Sonnet, the fallback that finished the first question.
-            when: "models[5] == 'anthropic/claude-sonnet-5-5'"
-    explain: |
-      Six requests, and the sixth goes to luna. A fallback finishes the call it took over and no
-      more: the next ask starts again on the primary model, in a conversation of its own.
-    assert:
-      - "requests == 6"
-      - "models[5] == 'openai/gpt-6-luna'"
   - id: no-fallback
     label: "Remove `> fallback:`"
     edits:
@@ -112,10 +83,10 @@ variants:
       kind: choice
       question: Sonnet takes the first turn and asks for the lookup. Which model gets the second turn?
       choices:
-        - text: Sonnet. Once a fallback takes over, it keeps the run.
-          when: "models[3:] == ['anthropic/claude-sonnet-5-5'] * 2"
         - text: Luna. Every request goes to the first model first.
           when: "models[3:] == ['anthropic/claude-sonnet-5-5', 'openai/gpt-6-luna']"
+        - text: Sonnet. Once a fallback takes over, it keeps the run.
+          when: "models[3:] == ['anthropic/claude-sonnet-5-5'] * 2"
         - text: Neither. With no answer from luna there is no call to make.
           when: "stdout == ''"
     explain: |
@@ -148,4 +119,58 @@ variants:
     assert:
       - "requests == 3"
       - "models == ['openai/gpt-6-luna'] * 2 + ['anthropic/claude-sonnet-5-5']"
+  - id: recovers
+    label: Luna fails once on its second turn, then answers
+    answers:
+      - {tool: lookup, args: {city: Paris}}
+      - {fail: 503}
+      - {text: Its museums.}
+    ask:
+      kind: choice
+      question: Which model answers the question in the end?
+      choices:
+        - text: Sonnet. One failure is enough to move to the fallback.
+          when: "ok and models[-1] == 'anthropic/claude-sonnet-5-5'"
+        - text: Luna. Kedi repeats a failed request on the same model first.
+          when: "ok and models == ['openai/gpt-6-luna'] * 3"
+        - text: Neither. A 503 in the middle of a loop ends the run.
+          when: "not ok"
+    explain: |
+      Luna. A 503 often passes, so Kedi repeats the request on the same model, twice by default,
+      before it looks at the fallback list. The first repeat succeeded here, and sonnet never got
+      a request.
+    assert:
+      - "requests == 3"
+      - "models == ['openai/gpt-6-luna'] * 3"
+  - id: follow-up
+    label: "Ask a follow-up after it, `[more] << What else is Paris known for?`"
+    edits:
+      - find: "[answer] << What is Paris known for?\n"
+        replace: "[answer] << What is Paris known for?\n[more] << What else is Paris known for?\n"
+    answers:
+      - {tool: lookup, args: {city: Paris}}
+      - {fail: 503}
+      - {fail: 503}
+      - {fail: 503}
+      - {text: Its museums.}
+      - {text: Its food.}
+    ask:
+      - kind: number
+        question: How many requests does the program send now?
+        of: requests
+        explain: "Six: the five of the first question, and one more for the follow-up."
+      - kind: choice
+        question: Which model gets the follow-up's request?
+        choices:
+          - text: Luna, the primary model.
+            when: "models[5] == 'openai/gpt-6-luna'"
+          - text: Sonnet, the fallback that answered the first question.
+            when: "models[5] == 'anthropic/claude-sonnet-5-5'"
+    explain: |
+      Luna. A fallback answers the request it took over, and no more. The follow-up is a new ask
+      in a conversation of its own, and it starts on the primary model, as the second turn did
+      when luna failed from the first request on.
+    assert:
+      - "requests == 6"
+      - "models[5] == 'openai/gpt-6-luna'"
 takeaway: A fallback takes over the conversation where it stands. Finished tool calls are not run again; the new model's provider reads the whole conversation for the first time.

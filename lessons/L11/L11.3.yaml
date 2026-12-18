@@ -1,0 +1,37 @@
+id: L11.3
+title: A spec across three questions
+intro: |
+  A program with history asks three questions in turn. The first and the last reference the same
+  spec.
+base: |
+  > adapter: pydantic
+  > model: openai/gpt-6-luna
+  > history: enabled
+
+  [spec] = The export must keep every column.
+  [plan] << Plan the export change against <<spec>>.
+  [risks] << List the risks of that plan.
+  [check] << Does the plan still meet <<spec>>?
+  = <check>
+answers:
+  - {text: Copy every column.}
+  - {text: A slow query.}
+  - {text: "Yes."}
+predict:
+  - kind: number
+    question: In the third request, how many times is the spec attached?
+    of: "sum(m['text'].count('<document id=\"spec\"') for m in messages(2))"
+    explain: Once, in the first question, which every request after it replays.
+  - kind: choice
+    question: How does the third question refer to the spec?
+    choices:
+      - text: With a second copy of the spec attached to it.
+        when: "'<document id=\"spec\"' in user(2)"
+      - text: With the spec's words written out in the sentence.
+        when: "'every column' in user(2)"
+      - text: "By its ID only: `Does the plan still meet spec?`"
+        when: "user(2) == 'Does the plan still meet spec?'"
+    explain: By its ID. The conversation already holds the spec under that ID, so Kedi does not attach it again.
+assert:
+  - "requests == 3"
+takeaway: A value attached in a conversation travels as one copy in every request after it; a later reference only names it.

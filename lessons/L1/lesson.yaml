@@ -29,8 +29,7 @@ reverse:
   lab: L1.1
   target: two-blocks
   question: This program sent the requests shown here. Which one change to the base program did that?
-  explain: Two `>>` blocks are two prompts, so two requests, each with its own field list.
-  evidence_explain: "The messages: the second request asks for the year with `It was released in [year].` Reading the director's name would have put `Hayao Miyazaki` in that sentence."
+  explain: "Two `>>` blocks are two prompts, so two requests, each with its own field list. The second asks for the year with `It was released in [year].`; had it read the director's name, `Hayao Miyazaki` would be in that sentence."
 outro: |
   A template is compiled into a field list and a template string. The types and descriptions
   you write go to the schema, not into the sentence. The form you use decides whether Kedi

@@ -30,6 +30,6 @@ outro: |
   the program's own calls never see them. Nothing crosses between the two unless you write it
   into an input: `<x>` writes a value's text, and `<<x>>` attaches the value.
 
-  That is the end of the course. Every lab showed the same thing from a different side: Kedi
-  decides what reaches the model, and you can read it. To see what your own programs send, run
-  them with `kedi-course run FILE`.
+  That is the last guided lesson. Every lab showed the same thing from a different side: Kedi
+  decides what reaches the model, and you can read it. Lesson 11 gives you four programs you have
+  not seen, to read on your own.
