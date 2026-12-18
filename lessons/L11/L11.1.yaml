@@ -59,10 +59,10 @@ variants:
       kind: choice
       question: Where does the run stop now?
       choices:
-        - text: Before the second request, so the 503 never happens.
-          when: "requests == 1"
         - text: Before the third request, the one that would go to sonnet.
           when: "requests == 2 and error_type == 'RunBudgetExceeded'"
+        - text: Before the second request, so the 503 never happens.
+          when: "requests == 1"
         - text: It does not stop; a failed request does not count.
           when: "ok"
     explain: |

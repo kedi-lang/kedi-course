@@ -1,8 +1,7 @@
 """Walk every lab of the built site at 1366 and 360 px; report JS errors and overflow.
 
 Each lab is opened from its tab and stepped to its end with "Show me", so every question, every
-run and the lesson's closing lab are drawn once. An assessment lesson holds its runs back until
-its results: the walk opens them, then walks its labs again to draw the runs.
+run, each lesson's closing lab and the course's results tab are drawn once.
 
 Run after `kedi-course build`: `.venv/bin/python tests/browser_smoke.py` (needs `playwright install chromium-headless-shell`).
 """
@@ -26,9 +25,8 @@ def drive(page, url):
     tabs = page.locator(".lab-pick")
     labs = tabs.count()
     steps = 0
-
-    def walk(index):
-        nonlocal steps
+    for index in range(labs):
+        tabs.nth(index).click()
         for _ in range(40):
             coach = page.locator(".coach")
             if coach.get_attribute("data-asking") == "true":
@@ -38,31 +36,15 @@ def drive(page, url):
             else:
                 page.locator(".btn.go").click()
             steps += 1
-            if page.locator('.coach[data-held="true"]').count() and page.locator(".rq").count():
-                errors.append(f"lab {index} step {coach.get_attribute('data-step')}: a run on show before the results")
             if page.evaluate(WIDE):
                 errors.append(f"lab {index} step {coach.get_attribute('data-step')}: wider than the screen")
         else:
             errors.append(f"lab {index}: no end after 40 steps")
         if page.locator(".results-pane").count():
-            if not page.locator(".results-pane .result").count():
-                errors.append(f"lab {index}: results without answers")
-        elif page.locator('.coach[data-held="true"]').count():
-            if page.locator(".rq").count():
-                errors.append(f"lab {index}: a run on show before the results")
+            if not page.locator(".results-pane .progress-list li").count():
+                errors.append(f"lab {index}: results without the course's lessons")
         elif not page.locator(".rq, .nothing").count():
             errors.append(f"lab {index}: no run on show at its end")
-
-    held = False
-    for index in range(labs):
-        tabs.nth(index).click()
-        held = held or page.locator('.coach[data-held="true"]').count() > 0
-        walk(index)
-    if held:   # the results are out: walk the labs again from their first question
-        for index in range(labs - 1):
-            tabs.nth(index).click()
-            page.locator(".segs .seg").first.click()
-            walk(index)
     return labs, steps, errors
 
 
@@ -181,8 +163,8 @@ def answering(browser) -> list[str]:
     page.locator(".btn.go").click()
     expect("closing lab, the part that shows it", verdict(), "Right.")
 
-    # a change that asks several questions: each in turn with its run hidden, then every
-    # verdict at once with the run (2.4's chain: three right, the last one wrong)
+    # a change that asks several questions: each one shows its verdict and its own note at once,
+    # and the change's run comes after the last (2.4's chain: two right, then one wrong)
     page.goto((SITE / "L2/index.html").as_uri() + "#L2.4")
     keys = page.evaluate("KC.questions(KC.data.labs.find((lab) => lab.id === 'L2.4'))[0].map((q) => q.answer)")
     page.locator(".btn.go").click()
@@ -191,53 +173,44 @@ def answering(browser) -> list[str]:
     for number in keys[:2]:
         page.keyboard.press(str(number))
         page.keyboard.press("Enter")
-        expect("several questions, the change's run still hidden", page.locator(".coach .swap").count(), 0)
-        expect("several questions, no verdict counted yet", page.locator(".bar-end .score").inner_text(), "No answers yet")
-    expect("several questions, a question before the last is skipped", page.locator(".btn.alt").inner_text(), "Skip")
+        expect("several questions, a verdict at once", verdict(), "Right.")
+        expect("several questions, a note of its own", page.locator(".coach .prose").count(), 1)
+        expect("several questions, the change's run waits", page.locator(".coach .swap").count(), 0)
+        page.locator(".btn.go").click()
     page.reload()
-    expect("several questions, a reload goes on at the third", "question 3 of 4" in page.locator(".coach .kicker").first.inner_text(), True)
-    expect("several questions, still nothing counted", page.locator(".bar-end .score").inner_text(), "No answers yet")
+    expect("several questions, a reload goes on at the third", "question 3 of 3" in page.locator(".coach .kicker").first.inner_text(), True)
+    expect("several questions, show me on each", page.locator(".btn.alt").inner_text(), "Show me")
+    page.locator(".coach .opt").nth((keys[2] + 1) % 3).click()
+    page.locator(".btn.go").click()
+    expect("several questions, the last verdict", verdict(), "Not quite.")
+    expect("several questions, the change's run after the last", page.locator(".coach .swap").count(), 1)
+    expect("several questions, counted one by one", page.locator(".bar-end .score").inner_text(), "2 of 3 right")
+
+    # the lesson on your own: a new program asks several questions, each with its verdict at
+    # once; its run waits for the last one
+    page.goto((SITE / "L11/index.html").as_uri() + "#L11.1")
+    keys = page.evaluate("KC.data.labs[0].predictions.map((p) => p.answer)")
+    page.locator(".btn.go").click()
+    for number in keys[:2]:
+        page.keyboard.press(str(number))
+        page.keyboard.press("Enter")
+        expect("on your own, a verdict at once", verdict(), "Right.")
+        expect("on your own, the run waits for the last question", page.locator(".rq").count(), 0)
+        page.locator(".btn.go").click()
     page.locator(".coach .opt").nth(keys[2]).click()
     page.locator(".btn.go").click()
-    page.locator(".coach .opt").nth((keys[3] + 1) % 3).click()
-    page.locator(".btn.go").click()
-    expect("several questions, verdicts together", page.locator(".coach .one .fb .lead").all_inner_texts(), ["Right.", "Right.", "Right.", "Not quite."])
-    expect("several questions, the change's run after", page.locator(".coach .swap").count(), 1)
+    expect("on your own, the run after the last question", page.locator(".rq").count() > 0, True)
+    expect("on your own, the bar counts as in any lesson", page.locator(".bar-end .score").inner_text(), "3 of 3 right")
 
-    # the lesson on your own: no verdict and no run until every question has an answer
-    page.goto((SITE / "L11/index.html").as_uri() + "#L11.1")
-    first = page.evaluate("KC.data.labs[0].predictions[0].answer")
-    page.locator(".btn.go").click()
-    page.keyboard.press(str(first))
-    page.keyboard.press("Enter")
-    expect("on your own, no verdict", page.locator(".coach .fb").count(), 0)
-    expect("on your own, no run", page.locator(".rq").count(), 0)
-    expect("on your own, no score", page.locator(".bar-end .score").inner_text(), "Results at the end")
+    # the course's last tab and the progress page: the two scores, counted apart
     page.locator('[data-key="lab:L11.results"]').click()
-    expect("on your own, results wait", page.locator(".btn.go").is_disabled(), True)
-    for lab in ("L11.1", "L11.2", "L11.3", "L11.4"):
-        page.locator(f'[data-key="lab:{lab}"]').click()
-        for _ in range(20):
-            if page.locator(".coach").get_attribute("data-asking") == "true":
-                page.locator(".btn.alt").click()
-            elif page.locator(".coach .tally").count():
-                break
-            else:
-                page.locator(".btn.go").click()
-    page.locator('[data-key="lab:L11.results"]').click()
-    page.locator(".btn.go").click()
-    expect("on your own, the verdicts", page.locator(".results-pane .fb .lead").first.inner_text(), "Right.")
-    expect("on your own, the score", page.locator(".coach-body > .tally").inner_text().split(": ")[1].split(".")[0], "1 right, 0 wrong")
-    page.locator('[data-key="runs:L11.1"]').click()
-    expect("on your own, the runs after", page.locator(".rq").count() > 0, True)
-
-    # the progress page counts the answers above apart: guided eight right and three wrong,
-    # on your own one right
+    scores = lambda kind: page.locator(f".score-card.{kind} .tally").inner_text().split(": ")[1].split(".")[0]  # noqa: E731
+    expect("results, the course's lessons", page.locator(".results-pane .progress-list li").count(), 11)
+    expect("results, guided practice", scores("guided"), "7 right, 3 wrong")
+    expect("results, on your own", scores("own"), "3 right, 0 wrong")
     page.goto((SITE / "progress.html").as_uri())
-    tally = page.locator(".score-card.guided .tally").inner_text()
-    expect("progress, right and wrong", tally.split(": ")[1].split(".")[0], "8 right, 3 wrong")
-    own = page.locator(".score-card.own .tally").inner_text()
-    expect("progress, on your own", own.split(": ")[1].split(".")[0], "1 right, 0 wrong")
+    expect("progress, guided practice", scores("guided"), "7 right, 3 wrong")
+    expect("progress, on your own", scores("own"), "3 right, 0 wrong")
     page.close()
     return problems
 

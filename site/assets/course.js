@@ -72,8 +72,8 @@
 
   // ---- progress, counted from the answers the reader's browser kept. A question ends right,
   // wrong, or shown: the reader asked for the answer without a guess.
-  KC.tally = function (records, questions, held) {
-    const t = { questions, right: 0, wrong: 0, shown: 0, held: held || 0 };
+  KC.tally = function (records, questions) {
+    const t = { questions, right: 0, wrong: 0, shown: 0 };
     for (const record of records) {
       if (!record) continue;
       if (record.right === null) t.shown += 1;
@@ -89,23 +89,18 @@
       labs = kept && kept.version === version ? kept.labs : {};
     }
     const records = [];
-    let held = 0;
     for (const [id, lab] of Object.entries(labs)) {
-      if (lesson.labs[id] !== lab.hash) continue;
-      records.push(lab.base, ...Object.values(lab.seen || {}));
-      held += Object.keys(lab.hold || {}).length;
+      if (lesson.labs[id] === lab.hash) records.push(lab.base, ...Object.values(lab.seen || {}));
     }
-    return KC.tally(records, lesson.questions, held);
+    return KC.tally(records, lesson.questions);
   };
-  KC.sum = (tallies) => tallies.reduce((a, t) => ({ questions: a.questions + t.questions, right: a.right + t.right, wrong: a.wrong + t.wrong, shown: a.shown + t.shown, held: a.held + t.held }),
-    { questions: 0, right: 0, wrong: 0, shown: 0, held: 0 });
-  KC.percent = (t) => Math.round((100 * (t.right + t.wrong + t.shown + t.held)) / t.questions);
-  KC.tallyText = function (t, where, skipped) {
+  KC.sum = (tallies) => tallies.reduce((a, t) => ({ questions: a.questions + t.questions, right: a.right + t.right, wrong: a.wrong + t.wrong, shown: a.shown + t.shown }),
+    { questions: 0, right: 0, wrong: 0, shown: 0 });
+  KC.percent = (t) => Math.round((100 * (t.right + t.wrong + t.shown)) / t.questions);
+  KC.tallyText = function (t, where) {
     const answered = t.right + t.wrong;
     const here = where ? " " + where : "";
-    const looked = !t.shown ? ""
-      : skipped ? "You skipped " + KC.count(t.shown, "question") + (answered ? "" : here) + "."
-      : "You looked at " + KC.count(t.shown, "answer") + (answered ? "" : here) + " without guessing.";
+    const looked = t.shown ? "You looked at " + KC.count(t.shown, "answer") + (answered ? "" : here) + " without guessing." : "";
     if (!answered) return looked || "No answers yet" + here + ".";
     return ["You answered " + answered + " of " + KC.count(t.questions, "question") + here + ": " + t.right + " right, " + t.wrong + " wrong.", looked].join(" ").trim();
   };
@@ -113,12 +108,12 @@
   KC.doneMeter = function (t, label) {
     const share = (n) => ((100 * n) / t.questions).toFixed(2) + "%";
     return KC.h("div", { class: "done-meter", role: "img", "aria-label": label + ", " + KC.percent(t) + "% done. " + KC.tallyText(t) },
-      ["right", "wrong", "shown", "held"].map((kind) => (t[kind] ? KC.h("span", { class: kind, style: "width:" + share(t[kind]) }) : null)));
+      ["right", "wrong", "shown"].map((kind) => (t[kind] ? KC.h("span", { class: kind, style: "width:" + share(t[kind]) }) : null)));
   };
   // The whole course: one line for all of it, then each lesson. `open` is the lesson on screen,
   // whose answers are newer than the kept ones; `root` reaches the site's top from this page.
-  // Two scores: the guided lessons, where every answer gets its verdict at once, and the lesson on
-  // your own, whose verdicts wait for its end.
+  // Two scores: the guided lessons, which teach one rule at a time, and the lesson of new
+  // programs read on the reader's own.
   KC.progressView = function (course, version, open, root) {
     const h = KC.h;
     const rows = course.map((lesson) => ({ lesson, t: KC.lessonTally(lesson, version, open && open.id === lesson.id ? open.labs : null) }));
@@ -126,17 +121,15 @@
     const card = function (kind, title, sub, list, where) {
       if (!list.length) return null;
       const t = KC.sum(list.map((row) => row.t));
-      const own = kind === "own";
-      const waiting = own && t.held && !(t.right + t.wrong + t.shown);
       return h("section", { class: "score-card " + kind },
         h("h3", {}, title), h("p", { class: "sub" }, span(list) + ": " + sub),
-        h("p", { class: "tally" }, waiting ? "You answered " + t.held + " of " + KC.count(t.questions, "question") + ". The results come at the end of the lesson." : KC.tallyText(t, where, own)),
+        h("p", { class: "tally" }, KC.tallyText(t, where)),
         KC.doneMeter(t, title));
     };
     return h("div", { class: "progress-view" },
       h("div", { class: "scores" },
-        card("guided", "Guided practice", "a verdict and a run after every answer.", rows.filter((row) => !row.lesson.assessment), "in guided practice"),
-        card("own", "On your own", "new programs, every verdict at the end.", rows.filter((row) => row.lesson.assessment), "on your own")),
+        card("guided", "Guided practice", "one rule at a time, each change beside its base program.", rows.filter((row) => !row.lesson.assessment), "in guided practice"),
+        card("own", "On your own", "new programs that mix the rules.", rows.filter((row) => row.lesson.assessment), "on your own")),
       h("ol", { class: "progress-list" }, rows.map(({ lesson, t }) =>
         h("li", {},
           h("span", { class: "num" }, lesson.number),
@@ -145,7 +138,6 @@
           KC.doneMeter(t, "Lesson " + lesson.number),
           h("p", {}, t.right + t.wrong + t.shown
             ? t.right + " right, " + t.wrong + " wrong" + (t.shown ? ", " + t.shown + " shown" : "") + ", of " + KC.count(t.questions, "question") + "."
-            : t.held ? (lesson.assessment ? t.held + " of " + KC.count(t.questions, "question") + " answered; the results come at the end." : "Started; " + KC.count(t.questions, "question") + " in all.")
             : "Not started: " + KC.count(t.questions, "question") + ".")))));
   };
 
@@ -201,26 +193,9 @@
     };
   };
   const KEYS = ["system", "messages", "schema", "tools", "answer"];
-  // Which base request each request of a run is read against (an index, or null for a new one).
-  // A request to the same model with the same contents (KEYS) pairs with that base request, at
-  // its own position if it can, so the same requests in another order read as the same; the
-  // rest pair in order with the base requests left.
-  KC.pairs = function (base, run) {
-    const sig = (req) => JSON.stringify([req.model].concat(KEYS.map((key) => (req[key] === undefined ? null : req[key]))));
-    const theirs = base.requests.map(sig);
-    const pair = run.requests.map(() => null);
-    const used = new Set();
-    const take = (i, j) => { pair[i] = j; used.add(j); };
-    run.requests.forEach((req, i) => { if (i < theirs.length && theirs[i] === sig(req)) take(i, i); });
-    run.requests.forEach((req, i) => {
-      if (pair[i] !== null) return;
-      const j = theirs.findIndex((other, k) => !used.has(k) && other === sig(req));
-      if (j >= 0) take(i, j);
-    });
-    const left = theirs.map((_, j) => j).filter((j) => !used.has(j));
-    run.requests.forEach((req, i) => { if (pair[i] === null && left.length) take(i, left.shift()); });
-    return pair;
-  };
+  // Which base request each request of a run is read against (an index, or null for a new one):
+  // the build pairs them (`_pairs` in build.py) and ships the result with the run.
+  KC.pairs = (base, run) => run.pairs;
   KC.compare = function (base, run) {
     const pair = KC.pairs(base, run);
     const requests = run.requests.map(function (req, i) {
@@ -459,7 +434,8 @@
     return order;
   }
   // A question the lab's author wrote for a change (`ask:` in the lab's YAML); the build computed its answer.
-  function fromAsk(ask) {
+  const fromAsk = (ask) => Object.assign(asked(ask), { explain: ask.explain });
+  function asked(ask) {
     if (ask.kind === "number") return { kind: "ask", type: "number", max: Math.max(9, ask.answer + 3), answer: ask.answer, prompt: ask.question, said: (v) => "The answer is " + v + "." };
     if (ask.kind === "choice") return { kind: "ask", type: "choice", options: ask.choices.map((c) => c.text), whys: ask.choices.map((c) => c.why), answer: ask.answer, prompt: ask.question };
     return { kind: "ask", type: "line", answer: ask.answer, prompt: ask.question, mustStop: true };
@@ -815,26 +791,23 @@
     const from = LESSON.labs.find((lab) => lab.id === LESSON.reverse.lab);
     const reverse = LESSON.reverse;
     LABS.push({ id: LESSON.id + ".R", lesson: LESSON, reverse: true, lab: Object.assign({}, from, {
-      id: LESSON.id + ".R", title: "Work backwards", hash: from.hash + ":r", variants: [], shown: from.variants[reverse.answer],
+      id: LESSON.id + ".R", title: "Work backwards", hash: reverse.hash, variants: [], shown: from.variants[reverse.answer],
       questions: reverse.questions,
-      // Where the requests tell that change from the ones that send as many and end the same way.
+      // Where the requests tell that change from the ones the question names, which send as many
+      // requests and end the same way.
       evidence: reverse.evidence ? { kind: "evidence", type: "choice", parts: ["system", "messages", "schema", "tools"],
         options: ["The instructions", "The messages", "The answer schema", "The tools offered", "The model's answer"],
         answer: ["system", "messages", "schema", "tools", "answer"].indexOf(reverse.evidence),
-        whys: reverse.evidence_whys,
-        prompt: "Which part of the requests tells you it was that change, and not another?" } : null,
+        prompt: "Which part of the requests decides it?", detail: reverse.evidence_question } : null,
       evidenceExplain: reverse.evidence_explain,
       intro: "<p>The requests on the right came from lab " + from.id.slice(1) + "'s program after one of its changes. The program shown is the base one. Read the requests, then say which change it was.</p>",
       prediction: { kind: "choice", question: reverse.question, choices: reverse.choices.map((text) => ({ text })), answer: reverse.answer, explain: reverse.explain },
       predictions: null,
     }) });
   }
-  // An assessment lesson holds every verdict and run back until its end: its results, after
-  // the last program. Until then the reader's answers wait in `hold`.
-  const ASSESSMENT = !!LESSON.assessment;
-  if (ASSESSMENT) {
-    LABS.push({ id: LESSON.id + ".results", lesson: LESSON, results: true, lab: Object.assign({}, LESSON.labs[0], {
-      id: LESSON.id + ".results", title: "Results", hash: "results", results: true, variants: [], questions: 0 }) });
+  // The course's last lesson ends with a tab of its own: how the whole course went.
+  if (!LESSON.next) {
+    LABS.push({ id: LESSON.id + ".results", lesson: LESSON, results: true, lab: { id: LESSON.id + ".results", title: "Results", hash: "results", results: true } });
   }
   const no = (id) => id.slice(1);
   const put = (parent, ...kids) => parent.append(...kids.filter((kid) => kid !== null && kid !== undefined));
@@ -850,14 +823,14 @@
   const store = {};
   for (const e of LABS) {
     const before = kept.labs[e.id];
-    if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, hold: before.hold || {}, browse: undefined, tab: null, tool: null };
+    if (before && before.hash === e.lab.hash) store[e.id] = { step: before.step, pick: null, base: before.base, seen: before.seen, browse: undefined, tab: null, tool: null };
   }
-  const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, hold: {}, browse: undefined, tab: null, tool: null });
+  const stateOf = (id) => store[id] || (store[id] = { step: 0, pick: null, base: null, seen: {}, browse: undefined, tab: null, tool: null });
   function keptLabs() {
     const labs = {};
     for (const e of LABS) {
       const s = store[e.id];
-      if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, hold: s.hold, done: s.step === stepsOf(e.lab).length - 1 };
+      if (s) labs[e.id] = { hash: e.lab.hash, step: s.step, base: s.base, seen: s.seen, done: s.step === stepsOf(e.lab).length - 1 };
     }
     return labs;
   }
@@ -868,52 +841,25 @@
   const INDEX = LESSON.course.find((lesson) => lesson.id === LESSON.id);
   const lessonTally = () => KC.lessonTally(INDEX, LESSON.version, keptLabs());
 
-  // Each step with questions carries them. A change asks one, or each of a list its lab wrote:
-  // all before its run is on show, then their verdicts together.
+  // One step per question. A change, or a lab's base program, may ask several: each shows its
+  // verdict and its own note at once, and the run comes on show after the last of them, because
+  // the run answers them all.
   function stepsOf(lab) {
     if (lab.results) return [{ t: "results" }];
-    return [{ t: "read" }, { t: "predict", qs: (lab.predictions || [lab.prediction]).map(KC.predictionQuestion) }].concat(
-      lab.evidence ? [{ t: "evidence", qs: [lab.evidence] }] : [],
-      lab.variants.map((v, k) => ({ t: "change", k, v, qs: KC.questions(lab)[k] })),
+    const each = (t, qs, more) => qs.map((q, i) => Object.assign({ t, q, i, of: qs.length }, more));
+    return [{ t: "read" }].concat(
+      each("predict", (lab.predictions || [lab.prediction]).map(KC.predictionQuestion)),
+      lab.evidence ? each("evidence", [lab.evidence]) : [],
+      ...lab.variants.map((v, k) => each("change", KC.questions(lab)[k], { k, v })),
       [{ t: "keep" }]);
   }
-  // Where a question's record is kept: the prediction in `base`, the rest in `seen`, a change's
-  // under its id and then id:1, id:2 for the questions after the first. Answers to a change
-  // whose run is not on show yet wait in `hold`, where no count reads them, so no verdict shows
-  // before its run does.
-  const keyOf = (step, i) => (step.t === "predict" ? (i ? "base:" + i : "base") : step.t === "evidence" ? "evidence" : i ? step.v.id + ":" + i : step.v.id);
-  const keptAt = (s, step, i) => (step.t === "predict" && !i ? s.base : s.seen[keyOf(step, i)]) || null;
-  const recordsOf = (s, step) => (step.qs || []).map((q, i) => keptAt(s, step, i) || s.hold[keyOf(step, i)] || null);
-  // Every answer of the step is past `hold`: its verdicts and its run are on show.
-  const committed = (s, step) => !!step.qs && step.qs.every((q, i) => keptAt(s, step, i));
-  function commit(s, step) {
-    step.qs.forEach(function (q, i) {
-      const key = keyOf(step, i);
-      if (!s.hold[key]) return;
-      if (step.t === "predict" && !i) s.base = s.hold[key]; else s.seen[key] = s.hold[key];
-      delete s.hold[key];
-    });
-  }
-  // A step's record: its one answer, or all of a change's together; null until every one is in.
-  const recordOf = function (s, step) {
-    const all = recordsOf(s, step);
-    if (!all.length || all.some((r) => !r)) return null;
-    if (all.length === 1) return all[0];
-    return { pick: null, right: all.some((r) => r.right === false) ? false : all.every((r) => r.right === null) ? null : true };
-  };
-  // The question on screen: the first not answered yet, else the first.
-  const questionOf = function (s, step) {
-    if (!step.qs) return null;
-    const i = recordsOf(s, step).findIndex((r) => !r);
-    return step.qs[i < 0 ? 0 : i];
-  };
-  const answered = (s, lab, v) => committed(s, stepsOf(lab).find((step) => step.v === v));
-  // An assessment: how many answers wait, and whether the results are out (every answer past `hold`).
-  const peek = (id) => store[id] || { base: null, seen: {}, hold: {} };
-  const programs = () => LABS.filter((e) => !e.results);
-  const heldCount = () => programs().reduce((n, e) => n + Object.keys(peek(e.id).hold).length, 0);
-  const unanswered = () => programs().reduce((n, e) => n + stepsOf(e.lab).reduce((m, st) => m + recordsOf(peek(e.id), st).filter((r) => !r).length, 0), 0);
-  const resultsOut = () => programs().every((e) => stepsOf(e.lab).every((st) => !st.qs || committed(peek(e.id), st)));
+  // Where a question's record is kept: a lab's first prediction in `base`, every other one in
+  // `seen`: later predictions under base:1, base:2, a change's questions under its id, then
+  // id:1, id:2.
+  const keyOf = (step) => (step.t === "evidence" ? "evidence" : (step.t === "predict" ? "base" : step.v.id) + (step.i ? ":" + step.i : ""));
+  const recordOf = (s, step) => (!step.q ? null : step.t === "predict" && !step.i ? s.base : s.seen[keyOf(step)]) || null;
+  // A run is on show once every question about it has an answer.
+  const answered = (s, lab, v) => stepsOf(lab).filter((step) => step.t === (v ? "change" : "predict") && step.v === v).every((step) => recordOf(s, step));
   const isOpen = (s, step) => step.t === "read" || step.t === "keep" || !!recordOf(s, step);
   // The panel is linear: no step past the first unanswered question.
   const reach = (lab, s) => { const list = stepsOf(lab); const i = list.findIndex((step) => !isOpen(s, step)); return i < 0 ? list.length - 1 : i; };
@@ -929,16 +875,14 @@
   function answer(entry, shown) {
     const s = stateOf(entry.id);
     const step = stepsOf(entry.lab)[s.step];
-    const all = recordsOf(s, step);
-    const i = all.findIndex((r) => !r);
-    if (i < 0) return;
-    const q = step.qs[i];
+    const q = step.q;
+    if (!q || recordOf(s, step)) return;
     if (q.type === "order" && s.pick === null) s.pick = q.items.map((item) => item.id);
     if (!shown && s.pick === null) return;
-    s.hold[keyOf(step, i)] = { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) };
-    if (recordOf(s, step) && !ASSESSMENT) commit(s, step);
+    const record = { pick: shown ? null : s.pick, right: shown ? null : JSON.stringify(s.pick) === JSON.stringify(q.answer) };
+    if (step.t === "predict" && !step.i) s.base = record; else s.seen[keyOf(step)] = record;
     s.pick = null; s.tab = null; s.tool = null; s.browse = undefined;
-    if (committed(s, step)) pane = "model";   // the last answer shows its own run
+    if (step.i === step.of - 1) pane = "model";   // the last answer about a run shows that run
     draw();
   }
 
@@ -948,19 +892,20 @@
     if (lab.shown) return { edit: null, run: lab.shown, open: true, banner: false, browsing: false };
     if (s.browse !== undefined) return { edit: byId(s.browse), run: byId(s.browse), open: true, banner: false, browsing: true };
     if (step.t === "change") {
-      const done = committed(s, step);
-      const open = done || !ASSESSMENT || !!s.base;   // on your own, no run before the results
-      return { edit: step.v, run: done ? step.v : null, open, banner: open && !done, browsing: false };
+      const done = answered(s, lab, step.v);
+      return { edit: step.v, run: done ? step.v : null, open: true, banner: !done, browsing: false };
     }
-    return { edit: null, run: null, open: !!s.base, banner: false, browsing: false };
+    return { edit: null, run: null, open: answered(s, lab), banner: false, browsing: false };
   }
 
   // ---- top bar
   function bar(entry, s, list) {
     const t = lessonTally();
-    const answered = t.right + t.wrong;
+    const tried = t.right + t.wrong;
     const step = list[s.step];
     const far = reach(entry.lab, s);
+    const nth = (st) => (st.of > 1 ? ", question " + (st.i + 1) : "");
+    const name = (st) => (st.t === "predict" ? "Prediction" + nth(st) : st.t === "evidence" ? "Evidence" : st.t === "change" ? "Change " + (st.k + 1) + nth(st) : st.t === "results" ? "Results" : "Takeaway");
     const seg = (label, record, target, here) => h("button", { class: "seg " + (record ? toneOf(record) : ""), type: "button", "aria-label": label, "aria-current": here ? "step" : null, disabled: target > far, onclick: () => go(entry, target) });
     return h("header", { class: "bar" },
       h("div", { class: "bar-row" },
@@ -970,27 +915,20 @@
             title: e.lab.title + (e.lab.optional ? " (optional)" : ""),
             onclick: () => { current = e.id; go(e, stateOf(e.id).step); } }, h("b", {}, e.results ? "Results" : e.reverse ? "Backwards" : no(e.id)), e.reverse || e.results ? null : h("span", { html: e.lab.title })))),
         h("div", { class: "bar-end" },
-          ASSESSMENT && !resultsOut()
-            ? [h("p", { class: "pct" }, h("b", {}, Math.round((100 * heldCount()) / INDEX.questions) + "%"), h("span", { class: "word" }, " answered")),
-              h("p", { class: "score" }, h("span", { class: "word" }, "Results at the end"))]
-            : [h("p", { class: "pct" }, h("b", {}, KC.percent(t) + "%"), h("span", { class: "word" }, " done")),
-              h("p", { class: "score", "aria-live": "polite" }, answered ? [h("b", {}, t.right + " of " + answered), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet"))],
+          h("p", { class: "pct" }, h("b", {}, KC.percent(t) + "%"), h("span", { class: "word" }, " done")),
+          h("p", { class: "score", "aria-live": "polite" }, tried ? [h("b", {}, t.right + " of " + tried), h("span", { class: "word" }, " right")] : h("span", { class: "word" }, "No answers yet")),
           h("button", { class: "theme", type: "button", "data-key": "theme", onclick: () => { KC.toggleTheme(); draw(); } }, document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"))),
       h("div", { class: "segs", role: "group", "aria-label": "Steps of " + (entry.reverse ? "the closing lab" : "lab " + no(entry.id)) },
-        list.map((st, at) => (st.t === "read" ? null : seg(
-          st.t === "predict" ? "Prediction" : st.t === "evidence" ? "Evidence" : st.t === "change" ? "Change " + (st.k + 1) : st.t === "results" ? "Results" : "Takeaway",
-          st.qs && committed(s, st) ? recordOf(s, st) : null, at, st === step || (st.t === "predict" && step.t === "read"))))));
+        list.map((st, at) => (st.t === "read" ? null : seg(name(st), recordOf(s, st), at, st === step || (at === 1 && step.t === "read"))))));
   }
 
   // ---- the coach
   function coach(entry, s, list) {
     const lab = entry.lab;
     const step = list[s.step];
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const record = recordOf(s, step);
     const asking = !!q && !record;
-    const several = step.qs && step.qs.length > 1 ? step.qs : null;
-    const nth = several ? recordsOf(s, step).findIndex((r) => !r) : -1;
     const at = LABS.indexOf(entry);
     const next = LABS[at + 1] || null;
     let body, primary, alt = null;
@@ -1006,19 +944,12 @@
       primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Start");
     } else if (step.t === "results") {
       ({ body, primary } = results(land));
-    } else if (step.t === "keep" && ASSESSMENT && !resultsOut()) {
-      body = [h("p", { class: "kicker keep-on-peek" }, "Lab " + no(lab.id)), h("h1", land, "Answers kept"),
-        h("p", { class: "tally" }, "Your answers wait for the results, after the last program, with every run.")];
-      primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => { current = next.id; go(next, stateOf(next.id).step); } }, next.results ? "Results" : "Lab " + no(next.id));
     } else if (step.t === "keep") {
       const labTally = KC.tally([s.base].concat(Object.values(s.seen)), lab.questions);
       body = entry.reverse
         ? [h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ": what it showed"),
           h("h1", land, LESSON.title), h("div", { class: "prose", html: LESSON.outro }),
-          h("p", { class: "tally" }, KC.tallyText(lessonTally(), "in this lesson")),
-          // The last lesson's close is the end of the course: how all of it went.
-          LESSON.next ? null : [h("h2", { class: "display course-end" }, "The whole course"),
-            KC.progressView(LESSON.course, LESSON.version, { id: LESSON.id, labs: keptLabs() }, "../")]]
+          h("p", { class: "tally" }, KC.tallyText(lessonTally(), "in this lesson"))]
         : [h("p", { class: "kicker keep-on-peek" }, "Lab " + no(lab.id) + ": keep this"),
           h("h1", Object.assign({}, land, { html: lab.takeaway.replace(/^<p>|<\/p>\s*$/g, ""), style: "font-size:22px;line-height:1.25" })),
           h("p", { class: "tally" }, KC.tallyText(labTally, "in this lab")),
@@ -1030,38 +961,37 @@
           : h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons");
     } else {
       const isChange = step.t === "change";
+      const last = step.i === step.of - 1;
+      const under = isChange ? q.prompt : q.detail || null;   // a change's headline is its label
       const head = [h("p", { class: "kicker keep-on-peek" }, (isChange ? "Change " + (step.k + 1) + " of " + lab.variants.length : step.t === "evidence" ? "What shows it?" : entry.reverse ? "Which change was it?" : "Predict")
-          + (several && asking ? ", question " + (nth + 1) + " of " + several.length : "")),
-        h("h1", Object.assign({}, land, { html: isChange ? step.v.label : several && !asking ? lab.title : q.prompt }))];
-      if (!asking && ASSESSMENT && !committed(s, step)) {
-        body = head.concat([h("p", { class: "prose" }, "Your answer is kept. You see how you did at the end, with the run.")]);
-        primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Continue");
-      } else if (asking) {
+          + (step.of > 1 ? ", question " + (step.i + 1) + " of " + step.of : "")),
+        h("h1", Object.assign({}, land, { html: isChange ? step.v.label : q.prompt }))];
+      if (asking) {
         body = head.concat([
-          isChange ? h("p", { class: "ask", html: q.prompt }) : null,
+          under ? h("p", { class: "ask", html: under }) : null,
           h("form", { id: "ask", onsubmit: (event) => { event.preventDefault(); answer(entry); } }, control(lab, q, s, step.v || null)),
           q.type === "line" ? h("p", { class: "hint" }, "You can also click the line in the program.") : null,
           q.parts ? h("p", { class: "hint" }, lab.shown ? "You can also click the part in a request on the right." : "You can also click the part in the base program's request.") : null,
-          h("p", { class: "hint keys" }, q.type === "line" || q.type === "order" ? null : [h("kbd", {}, "1"), "–", h("kbd", {}, "9"), " answer, "], h("kbd", {}, "Enter"), " check")]);
-        // Before a list's last question, and anywhere in a lesson on your own, nothing is on show
-        // yet: the button passes the question by.
-        alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, ASSESSMENT || (several && nth < several.length - 1) ? "Skip" : "Show me");
+          h("p", { class: "hint keys" }, q.type === "line" || q.type === "order" ? null : [h("kbd", {}, q.type === "number" ? "0" : "1"), "–", h("kbd", {}, "9"), " answer, "], h("kbd", {}, "Enter"), " check")]);
+        alt = h("button", { class: "btn alt", type: "button", "data-key": "alt", onclick: () => answer(entry, true) }, "Show me");
         primary = h("button", { class: "btn go", type: "submit", form: "ask", "data-key": "go", disabled: s.pick === null && q.type !== "order" }, "Check");
       } else {
-        const sw = isChange ? KC.swap(lab, step.v) : null;
+        // The question's own note comes with its verdict. What a change did, and its explanation,
+        // wait for the last question about it, as its run does.
+        const note = step.t === "evidence" ? lab.evidenceExplain : q.explain;
+        const sw = isChange && last ? KC.swap(lab, step.v) : null;
         body = head.concat([
-          ...(several
-            ? several.map((one, k) => h("div", { class: "one" }, h("p", { class: "ask", html: one.prompt }), feedback(one, recordsOf(s, step)[k]), doneOptions(one, recordsOf(s, step)[k]),
-                step.t === "predict" && one.explain ? h("div", { class: "prose", html: "<p>" + one.explain + "</p>" }) : null))
-            : [isChange ? h("p", { class: "ask", html: q.prompt }) : null, feedback(q, record), doneOptions(q, record)]),
+          under ? h("p", { class: "ask", html: under }) : null,
+          feedback(q, record), doneOptions(q, record),
+          note ? h("div", { class: "prose", html: "<p>" + note + "</p>" }) : null,
           sw ? h("p", { class: "swap" }, sw.same
             ? [h("span", {}, h("b", {}, "Still: "), sw.now), h("span", {}, h("b", {}, "Changed: "), sw.changed.length ? sw.changed.join("; ") : "nothing in the requests")]
             : [h("span", {}, h("b", {}, "Before: "), sw.before), h("span", {}, h("b", {}, "Now: "), sw.now)]) : null,
-          several && step.t === "predict" ? null : h("div", { class: "prose", html: "<p>" + (isChange ? step.v.explain : step.t === "evidence" ? lab.evidenceExplain : lab.prediction.explain) + "</p>" })]);
+          isChange && last ? h("div", { class: "prose", html: "<p>" + step.v.explain + "</p>" }) : null]);
         primary = h("button", { class: "btn go", type: "button", "data-key": "go", onclick: () => go(entry, s.step + 1) }, "Continue");
       }
     }
-    return h("aside", { class: "coach" + (asking ? " turn" : "") + (sheet ? "" : " peek"), "aria-label": "Challenge", "data-lab": lab.id, "data-step": s.step, "data-asking": String(asking), "data-held": String(ASSESSMENT && !resultsOut()) },
+    return h("aside", { class: "coach" + (asking ? " turn" : "") + (sheet ? "" : " peek"), "aria-label": "Challenge", "data-lab": lab.id, "data-step": s.step, "data-asking": String(asking) },
       h("button", { class: "sheet-toggle", type: "button", "data-key": "sheet", "aria-label": sheet ? "Shrink the question" : "Open the question", "aria-expanded": String(sheet), onclick: () => { sheet = !sheet; draw(); } }),
       h("div", { class: "coach-body", "data-scroll": "coach:" + entry.id + ":" + s.step + ":" + !!record }, body),
       h("div", { class: "coach-foot" },
@@ -1076,11 +1006,11 @@
     const runId = variant ? variant.id : "base";
     const notes = lab.editor[runId];
     const rows = KC.rows(lab, variant);
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const record = recordOf(s, step);
     const here = !view.browsing && q && q.type === "line";         // this program is the one the line question is about
     const picking = here && !record;
-    const revealed = variant ? answered(s, lab, variant) : !!s.base;     // diagnostics wait for the run to be seen
+    const revealed = answered(s, lab, variant || undefined);     // diagnostics wait for the run to be seen
     const diags = revealed ? notes.diags : [];
     const diagsOn = (line) => diags.filter((d) => line >= d.l1 && line <= (d.c2 === 0 ? d.l2 - 1 : d.l2));
 
@@ -1177,7 +1107,7 @@
     put(paneEl,
       h("div", { class: "pane-head" }, h("h2", {}, "program.kedi"),
         h("div", { class: "runs", role: "group", "aria-label": "Runs you have seen" },
-          tab("base", "base", !!s.base || step.t !== "change"),
+          tab("base", "base", answered(s, lab) || step.t !== "change"),
           lab.variants.map((v, k) => tab(v.id, KC.letter(k), answered(s, lab, v) || (step.t === "change" && step.v === v))))),
       body,
       variant && variant.model_only ? h("p", { class: "pane-note" }, "The program is the same. Only the model's answers change.") : null,
@@ -1215,7 +1145,7 @@
   // ---- what the model sees: the run in order, one request open at a time
   function inspector(entry, s, step, view) {
     const lab = entry.lab;
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const asking = !!q && !recordOf(s, step);
     const head = h("div", { class: "pane-head" }, h("h2", {}, "What the model sees"));
     const paneEl = h("section", { class: "pane inspect", "data-off": String(pane !== "model"), "aria-label": "What the model sees" });
@@ -1277,49 +1207,19 @@
     return paneEl;
   }
 
-  // ---- an assessment's results: they open once every question has an answer, and then show
-  // each answer's verdict here and its run in its lab
+  // ---- the course's last tab: this lesson's close in the coach, the whole course beside it
   function results(land) {
-    const head = h("p", { class: "kicker keep-on-peek" }, "Lesson " + LESSON.number + ": results");
-    if (!resultsOut()) {
-      const left = unanswered();
-      return {
-        body: [head, h("h1", land, left ? KC.count(left, "question") + " still to answer" : "Every answer is in"),
-          h("p", { class: "prose" }, left
-            ? "Answer every question of the " + programs().length + " programs; then the results show each verdict, and each lab its runs."
-            : "Your verdicts and the runs are one click away. They count as your own score, apart from the guided lessons.")],
-        primary: h("button", { class: "btn go", type: "button", "data-key": "go", disabled: left > 0,
-          onclick: () => { programs().forEach((e) => stepsOf(e.lab).forEach((st) => { if (st.qs) commit(stateOf(e.id), st); })); draw(); } }, "Show results"),
-      };
-    }
-    const t = lessonTally();
     return {
-      body: [head, h("h1", land, t.right + " of " + KC.count(t.questions, "question") + " right"),
-        h("p", { class: "tally" }, KC.tallyText(t, "on your own", true)),
-        h("div", { class: "prose", html: LESSON.outro }),
-        LESSON.next ? null : [h("h2", { class: "display course-end" }, "The whole course"),
-          KC.progressView(LESSON.course, LESSON.version, { id: LESSON.id, labs: keptLabs() }, "../")]],
-      primary: LESSON.next
-        ? h("a", { class: "btn go", "data-key": "go", href: "../" + LESSON.next.id + "/index.html" }, "Lesson " + (LESSON.number + 1))
-        : h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons"),
+      body: [h("p", { class: "kicker keep-on-peek" }, "The end of the course"), h("h1", land, "Your results"),
+        h("p", { class: "tally" }, KC.tallyText(lessonTally(), "in this lesson")),
+        LESSON.reverse ? null : h("div", { class: "prose", html: LESSON.outro })],
+      primary: h("a", { class: "btn go", "data-key": "go", href: "../index.html" }, "All lessons"),
     };
   }
   function resultsPane() {
-    const paneEl = h("section", { class: "pane results-pane", "aria-label": "Your answers" }, h("div", { class: "pane-head" }, h("h2", {}, "Your answers")));
-    if (!resultsOut()) {
-      paneEl.append(h("div", { class: "locked" }, h("b", { class: "display", "aria-hidden": "true" }, "?"), "Every verdict shows here once all the questions have an answer."));
-      return paneEl;
-    }
-    paneEl.append(h("div", { class: "pane-body fade" }, programs().map(function (e) {
-      const s = stateOf(e.id);
-      return h("article", { class: "result" },
-        h("h3", { class: "display" }, "Lab " + no(e.id) + ": ", h("span", { html: e.lab.title })),
-        stepsOf(e.lab).filter((st) => st.qs).map((st) => [
-          st.t === "change" ? h("p", { class: "result-change" }, h("b", {}, "Change: "), h("span", { html: st.v.label })) : null,
-          st.qs.map((one, k) => h("div", { class: "one" }, h("p", { class: "ask", html: one.prompt }), feedback(one, recordsOf(s, st)[k]), doneOptions(one, recordsOf(s, st)[k])))]),
-        h("button", { class: "btn back", type: "button", "data-key": "runs:" + e.id, onclick: () => { current = e.id; go(e, 1); } }, "See the runs of lab " + no(e.id)));
-    })));
-    return paneEl;
+    return h("section", { class: "pane results-pane", "aria-label": "The whole course" },
+      h("div", { class: "pane-head" }, h("h2", {}, "The whole course")),
+      h("div", { class: "pane-body fade" }, KC.progressView(LESSON.course, LESSON.version, { id: LESSON.id, labs: keptLabs() }, "../")));
   }
 
   // ---- draw
@@ -1329,13 +1229,13 @@
     const s = stateOf(current);
     const list = stepsOf(entry.lab);
     const step = list[s.step];
-    const view = showing(entry.lab, s, step);
-    const wsTab = (id, label) => h("button", { class: "ws-tab", type: "button", "data-key": "ws:" + id, "aria-pressed": String(pane === id), onclick: () => { pane = id; draw(); } }, label);
     const frag = document.createDocumentFragment();
     if (entry.results) {
       frag.append(bar(entry, s, list), h("div", { class: "body results-body" }, coach(entry, s, list), resultsPane()));
       return frag;
     }
+    const view = showing(entry.lab, s, step);
+    const wsTab = (id, label) => h("button", { class: "ws-tab", type: "button", "data-key": "ws:" + id, "aria-pressed": String(pane === id), onclick: () => { pane = id; draw(); } }, label);
     frag.append(bar(entry, s, list),
       h("div", { class: "body" },
         coach(entry, s, list),
@@ -1368,7 +1268,7 @@
     const entry = LABS.find((e) => e.id === current);
     const s = stateOf(current);
     const step = stepsOf(entry.lab)[s.step];
-    const q = questionOf(s, step);
+    const q = step.q || null;
     const asking = !!q && !recordOf(s, step);
     const el = event.target;
     const inControl = el instanceof HTMLElement && el.matches("button, a, summary, input, .code");

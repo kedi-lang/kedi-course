@@ -100,17 +100,17 @@ variants:
       kind: choice
       question: What does the first request's schema say about `score` now?
       choices:
-        - text: It lists the five values the score may take, as with `Literal`.
-          when: "'enum' in schema(0)['properties']['score']"
         - text: It gives a minimum of 1 and a maximum of 5.
           when: "schema(0)['properties']['score'].get('minimum') == 1 and schema(0)['properties']['score'].get('maximum') == 5"
+        - text: It lists the five values the score may take, as with `Literal`.
+          when: "'enum' in schema(0)['properties']['score']"
         - text: Only that it is an integer; the bound is checked after the answer.
           when: "set(schema(0)['properties']['score']) <= {'title', 'type'}"
     explain: |
       The same second try as with `Literal`: `7` is over the bound, Kedi sends a correction, and
       the second answer fills `score: 4`, while `title` and `risks` keep what already streamed.
       The bound reaches the model as a minimum and a maximum, where `Literal` listed the five
-      values, and the correction quotes it: `Input should be less than or equal to 5`.
+      values.
     assert:
       - "requests == 2"
       - "stdout == \"title: Parser review\\nrisks: ['null deref']\\nscore: 4\\n\""

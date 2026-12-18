@@ -43,10 +43,10 @@ variants:
       kind: choice
       question: Where is the image in the second request now?
       choices:
-        - text: Nowhere. The model saw it in the first request.
-          when: "not any('<image id=' in m['text'] for m in messages(1))"
         - text: Attached to the second question. Nothing is replayed, so nothing holds it.
           when: "len(messages(1)) == 1 and '<image id=' in messages(1)[0]['text']"
+        - text: Nowhere. The model saw it in the first request.
+          when: "not any('<image id=' in m['text'] for m in messages(1))"
         - text: In the replayed first question, as before.
           when: "len(messages(1)) == 3"
     explain: |
@@ -70,6 +70,7 @@ variants:
       - kind: number
         question: In the third request, how many times is the image attached?
         of: "sum(m['text'].count('<image id=') for m in messages(2))"
+        explain: Once. A longer conversation still carries a single copy.
       - kind: number
         question: And how many times in its newest message, the third question?
         of: "messages(2)[-1]['text'].count('<image id=')"
@@ -107,10 +108,10 @@ variants:
       kind: choice
       question: Does the second request change?
       choices:
-        - text: "Yes. Without `<<cat>>` the image is gone from it."
-          when: "not any('<image id=' in m['text'] for m in messages(1))"
         - text: "No. It is the same request, word for word."
           when: "[m['text'] for m in messages(1)] == [m['text'] for m in was['messages'](1)]"
+        - text: "Yes. Without `<<cat>>` the image is gone from it."
+          when: "not any('<image id=' in m['text'] for m in messages(1))"
     explain: |
       The same request. The reference had nothing left to attach, so all it added was the
       word `cat`. What differs is the program: `<<cat>>` says the question is about that

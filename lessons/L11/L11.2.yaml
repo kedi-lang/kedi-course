@@ -19,9 +19,9 @@ answers:
   - {text: "Rain falls\nPuddles grow\nCat stays"}
 predict:
   - kind: number
-    question: The haiku has six words. How many passes does the loop make?
-    of: "len([line for line in stdout.split('\\n') if line])"
-    explain: Six, one per piece, and here a piece is a word.
+    question: How many requests does the program send?
+    of: requests
+    explain: One. The loop reads the stream of the one request; reading a stream asks the model nothing more.
   - kind: number
     question: How many lines does the program print?
     of: "stdout.count('\\n')"
@@ -30,5 +30,6 @@ predict:
       already end with the haiku's own, so each prints an empty line after it.
 assert:
   - "value == '6'"
+  - "requests == 1"
   - "stdout.count('\\n') == 8"
 takeaway: Passes count pieces, and printed lines count line breaks; a piece can carry one of its own.

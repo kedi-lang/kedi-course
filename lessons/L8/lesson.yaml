@@ -13,15 +13,14 @@ intro: |
   of an agent's loop. The optional last lab checks a request's size.
 labs: [L8.1, L8.2, L8.3, L8.4, L8.5]
 reverse:
-  lab: L8.5
-  target: default
-  question: This program sent the request shown here and returned `'Every check passed.'`. Which one change to the base program did that?
+  lab: L8.4
+  target: no-repeats
+  question: This program sent the three requests shown here and returned `'Its museums.'`. Which one change to the base program did that?
   explain: |
-    The request went out with the whole report, all 600 sentences, so the report did not get
-    shorter: Kedi's ceiling moved. Without `> settings:` it assumes a 200,000-token window, and
-    the request fits. A shorter report would also have gone out as one request, with 100
-    sentences in it.
-  evidence_explain: "The messages: the report in the request is the base's 600 sentences, over 11,000 characters. The shorter report would have sent 100."
+    The third request went to sonnet after a single failed try on luna, so the failed request was
+    not repeated: `request_retries` was set to 0. Had luna failed once and then recovered, the
+    run would look the same from the outside, three requests and the same answer, but its third
+    request would be luna's.
 outro: |
   Kedi counts a request where it reaches a model, not where your program asks. A retry, a
   repeat after a 503 and a fallback attempt are each a request, and a budget counts every one,

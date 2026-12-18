@@ -1,18 +1,19 @@
 id: L11
 number: 11
 title: Read a new program
-summary: Four programs you have not seen, each mixing several rules, with no feedback until the end. Your answers here count as your own score.
+summary: Four programs you have not seen, each mixing rules from several lessons. Your answers here count as a score of their own.
 assessment: true
 intro: |
-  The lessons showed one rule at a time and told you at once how you did. Here every program is
-  new and mixes several rules, and nothing is shown until the end: no verdict, no run. Answer
-  from the program alone, as you would before you run it.
+  The lessons showed one rule at a time, beside a base program you had just read. Here every
+  program is new and mixes several rules. Each one asks a few questions before its run comes on
+  show: answer from the program alone, as you would before you run it. After every answer you
+  see how you did.
 
-  When you have answered all four, *Results* shows each answer next to its run. The progress
-  page counts these answers on their own, apart from the guided practice of lessons 1 to 10.
+  The progress page counts these answers on their own, apart from the guided practice of lessons
+  1 to 10. The last tab, *Results*, shows how the whole course went.
 labs: [L11.1, L11.2, L11.3, L11.4]
 outro: |
   That is the course. Every program here used rules from several lessons at once: a tool loop
-  with a fallback and a budget, a stream read two ways, a document in a conversation, a
-  fallback inside a history. Reading what Kedi sends is how you check any program of your own:
-  run it with `kedi-course run FILE` and look.
+  with a fallback and a budget, a stream read by a loop, a document in a conversation, a
+  procedure with a described field. Reading what Kedi sends is how you check any program of your
+  own: run it with `kedi-course run FILE` and look.

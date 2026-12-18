@@ -44,24 +44,27 @@ intro: |
 labs: [L3.1, L3.2]            # order of the lesson's tabs; `optional: true` marks a lab's tab
 reverse:                       # the closing "work backwards" lab (one per lesson)
   lab: L3.1                    # a lab of this lesson
-  target: retry                # one of its variant ids; its result must differ from every other variant's,
-                               # and another variant must send as many requests, end and print as it does,
-                               # so that only the requests decide (the build checks both)
+  target: retry                # one of its variant ids; what its run shows (result, and the model of each
+                               # request) must differ from every other variant's, and another variant must
+                               # send as many requests, end and print as it does, so that only the
+                               # requests decide (the build checks both)
   question: Which one change to the base program gave these requests?
   explain: Inline markdown shown after the reader picks.
-  evidence_explain: Inline markdown. Required when one part of the requests (instructions,
-                    messages, schema, tools, the model's answer) tells the target from every
-                    look-alike: the reader is then asked that part too. Leave it out otherwise.
+  evidence_explain: Inline markdown, optional. With it the lab asks a second question, which
+                    names the look-alikes and asks which part of the requests rules them out
+                    (instructions, messages, schema, tools, the model's answer). It needs one
+                    part that differs from every look-alike, or the build fails. Use it where
+                    that part is the lesson's point, not in every lesson.
 outro: |
   Markdown after the last lab: what the lesson showed, and what comes next.
 ```
 
 An assessment lesson (`assessment: true`, no `reverse:`) is read on the reader's own: new
 programs, each mixing rules from several lessons. Its labs may leave out `variants:` and give
-`predict:` as a list of questions about the base program. No verdict and no run shows until every
-question of the lesson has an answer; then its *Results* tab shows them all, and each lab its
-runs. The progress page counts it apart from the guided lessons ("On your own"). Every key comes
-from the harness, as everywhere else.
+`predict:` as a list of questions about the base program, each with its own `explain`. The
+progress page counts it apart from the guided lessons ("On your own"). Every key comes from the
+harness, as everywhere else. The course's last lesson ends with a *Results* tab: the whole
+course's progress.
 
 ## A lab (`L3.1.yaml`)
 
@@ -127,9 +130,11 @@ program. Edits whose `find` crosses a blank line include it (`"...\n\n>> ..."`).
   items to the words shown. The reader puts the items in order.
 - **line**: the base run must fail at a line; the reader picks the line in the program.
 
-A variant asks one question. With `ask:` it is the one you wrote; `ask:` can also be a list of
-choice and number questions, asked in turn, and the change's run comes on show only after the
-last answer, with every verdict together (a line question stands alone). Without `ask:`, the
+A variant asks one question. With `ask:` it is the one you wrote; `ask:` can also be a list,
+asked in turn. Every question shows its verdict, the right answer and a note at once, so each
+question of a list carries its own `explain` (the last may leave it out: the change's own
+explanation follows it). Write each note so that it does not answer the next question. Only the
+change's run waits for the last answer, because the run answers them all. Without `ask:`, the
 page derives one question from the facts (how many requests now, how the run ends, which part of the request changed,
 which line stops it, how many warnings), never the same kind twice running. Write `ask:`
 wherever the change has a better question than those.
